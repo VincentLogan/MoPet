@@ -23,8 +23,8 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 use adapters::{
-    antigravity, codex,
-    logs::{LogAdapter, LogStatus},
+    antigravity, claude, codex, deepseek,
+    logs::{LogAdapter, LogSession, LogStatus},
     mock::{MockAction, MockAdapter, MockRequest},
     AdapterEvent, AgentAdapter,
 };
@@ -67,6 +67,8 @@ struct Snapshot {
 struct AdapterStatus {
     antigravity: SourceStatus,
     codex: SourceStatus,
+    claude: SourceStatus,
+    deepseek: SourceStatus,
     http_address: Option<String>,
 }
 
@@ -525,16 +527,6 @@ fn start_adapters(app: AppHandle) {
     .map(PathBuf::from)
     .unwrap_or_default();
     let now = state::now_ms();
-    let mut antigravity = LogAdapter::<antigravity::Antigravity>::new(
-        adapters::logs::root_from("MOPET_ANTIGRAVITY_DIR", &home, ".gemini/antigravity/brain"),
-        antigravity::locate,
-        now,
-    );
-    let mut codex = LogAdapter::<codex::Codex>::new(
-        adapters::logs::root_from("MOPET_CODEX_DIR", &home, ".codex/sessions"),
-        codex::locate,
-        now,
-    );
     let http_app = app.clone();
     let http_address = server::start(move |event| {
         let state = http_app.state::<AppState>();
@@ -547,38 +539,64 @@ fn start_adapters(app: AppHandle) {
     .ok()
     .map(|address| format!("http://{address}"));
     if let Ok(mut runtime) = app.state::<AppState>().runtime.lock() {
-        runtime.adapters.http_address.clone_from(&http_address);
+        runtime.adapters.http_address = http_address;
+        let _ = runtime.publish(&app);
     }
+    start_log_adapter(
+        app.clone(),
+        LogAdapter::<antigravity::Antigravity>::new(
+            adapters::logs::root_from("MOPET_ANTIGRAVITY_DIR", &home, ".gemini/antigravity/brain"),
+            antigravity::locate,
+            now,
+        ),
+        |status| &mut status.antigravity,
+    );
+    start_log_adapter(
+        app.clone(),
+        LogAdapter::<codex::Codex>::new(
+            adapters::logs::root_from("MOPET_CODEX_DIR", &home, ".codex/sessions"),
+            codex::locate,
+            now,
+        ),
+        |status| &mut status.codex,
+    );
+    start_log_adapter(
+        app.clone(),
+        LogAdapter::<claude::Claude>::new(claude::root(&home), claude::locate, now),
+        |status| &mut status.claude,
+    );
+    start_log_adapter(
+        app,
+        LogAdapter::<deepseek::DeepSeek>::new(deepseek::root(&home), deepseek::locate, now),
+        |status| &mut status.deepseek,
+    );
+}
+
+fn start_log_adapter<S: LogSession + Send + 'static>(
+    app: AppHandle,
+    mut adapter: LogAdapter<S>,
+    status_field: fn(&mut AdapterStatus) -> &mut SourceStatus,
+) {
     std::thread::spawn(move || loop {
-        let now = state::now_ms();
-        let events = antigravity.poll(now, |_| {});
-        let codex_events = codex.poll(now, |tasks| {
+        let events = adapter.poll(state::now_ms(), |tasks| {
             #[cfg(target_os = "linux")]
-            if tasks.iter().any(|(_, task)| task.source == "cli") {
-                platform::process::bind_codex(tasks);
-            }
+            platform::process::bind_cli(tasks);
             #[cfg(not(target_os = "linux"))]
             let _ = tasks;
         });
-        let adapters = AdapterStatus {
-            antigravity: SourceStatus {
-                status: antigravity.status,
-                active: antigravity.active_count(),
-            },
-            codex: SourceStatus {
-                status: codex.status,
-                active: codex.active_count(),
-            },
-            http_address: http_address.clone(),
+        let status = SourceStatus {
+            status: adapter.status,
+            active: adapter.active_count(),
         };
         {
             let state = app.state::<AppState>();
             let Ok(mut runtime) = state.runtime.lock() else {
                 break;
             };
-            let mut changed = runtime.adapters != adapters;
-            runtime.adapters = adapters;
-            for event in events.into_iter().chain(codex_events) {
+            let field = status_field(&mut runtime.adapters);
+            let mut changed = *field != status;
+            *field = status;
+            for event in events {
                 changed |= runtime.apply_event(event);
             }
             if changed {

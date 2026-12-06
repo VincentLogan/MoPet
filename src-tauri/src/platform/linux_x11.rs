@@ -172,10 +172,11 @@ fn match_desktop<'a>(
         .into_iter()
         .flatten()
     {
-        if !client
-            .identities
-            .iter()
-            .any(|id| name.eq_ignore_ascii_case(id))
+        if !name.eq_ignore_ascii_case(client.name)
+            && !client
+                .identities
+                .iter()
+                .any(|id| name.eq_ignore_ascii_case(id))
         {
             narrow(&|window| matches(window, name));
         }
@@ -212,8 +213,18 @@ fn match_window<'a>(
         .as_deref()
         .and_then(|path| Path::new(path).file_name())
         .and_then(|name| name.to_str());
-    let project = normalize(workspace.or(hint.project_name.as_deref()))
-        .filter(|name| !matches!(name.as_str(), "antigravity" | "codex"));
+    let project = normalize(workspace.or(hint.project_name.as_deref())).filter(|name| {
+        !matches!(
+            name.as_str(),
+            "antigravity"
+                | "codex"
+                | "claude"
+                | "claude code"
+                | "deepseek"
+                | "deepseek harness"
+                | "dsh"
+        )
+    });
     let eligible = || {
         windows
             .iter()
@@ -484,6 +495,54 @@ impl PlatformOps for LinuxX11 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_new_desktop_classes_and_selects_the_matching_project() {
+        let mut windows: Vec<_> = [
+            "0x1001 0 111 host Claude Workspace",
+            "0x1002 0 112 host Other Project",
+            "0x1003 0 113 host DSH Target Workspace",
+            "0x1004 0 114 host DSH Target Workspace",
+        ]
+        .into_iter()
+        .filter_map(parse_window)
+        .collect();
+        windows[0].class = "ClaudeDesktop.com.anthropic.Claude".into();
+        windows[1].class = "dsh.DeepSeekHarness".into();
+        windows[2].class = "deepseek-harness.DSH".into();
+        windows[3].class = "chromium.Chromium".into();
+        let identities = HashMap::from([(
+            114,
+            ProcessIdentity {
+                comm: "dsh".into(),
+                ..Default::default()
+            },
+        )]);
+        let hint = WindowHint {
+            project_name: Some("Target Workspace".into()),
+            ..Default::default()
+        };
+        let dsh = linux_launch::client(Some("deepseek")).unwrap();
+        let claude = linux_launch::client(Some("claude")).unwrap();
+        assert_eq!(
+            match_desktop(
+                &windows,
+                &hint,
+                &dsh,
+                &identities,
+                &[0x1003, 0x1002, 0x1004]
+            )
+            .unwrap()
+            .id,
+            "0x1003"
+        );
+        assert_eq!(
+            match_desktop(&windows, &hint, &claude, &identities, &[])
+                .unwrap()
+                .id,
+            "0x1001"
+        );
+    }
 
     #[test]
     fn matches_class_with_spaces_and_process_identity_but_excludes_browsers() {

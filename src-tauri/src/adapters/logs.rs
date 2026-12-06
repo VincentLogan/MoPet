@@ -9,6 +9,7 @@ use std::{
 use serde::Serialize;
 use serde_json::Value;
 
+use super::zstd_frames;
 use super::AdapterEvent;
 use crate::state::{Task, TaskState};
 
@@ -62,9 +63,13 @@ impl<S: LogSession> LogAdapter<S> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => LogStatus::Missing,
             Err(_) => LogStatus::Unavailable,
         };
-        let paths = (self.locate)(&self.root)
-            .into_iter()
-            .collect::<HashSet<_>>();
+        let paths = if self.status == LogStatus::Watching {
+            (self.locate)(&self.root)
+                .into_iter()
+                .collect::<HashSet<_>>()
+        } else {
+            HashSet::new()
+        };
         self.files.retain(|path, _| paths.contains(path));
         let mut tasks = Vec::new();
         for path in paths {
@@ -80,7 +85,7 @@ impl<S: LogSession> LogAdapter<S> {
                 continue;
             }
             let entry = self.files.entry(path.clone()).or_default();
-            if entry.read(&path, meta.len(), modified).is_err() {
+            if entry.read(&path, &meta, modified).is_err() {
                 self.status = LogStatus::Unavailable;
                 continue;
             }
@@ -110,13 +115,18 @@ impl<S: LogSession> LogAdapter<S> {
                 .as_mut()
                 .zip(self.published.get(&task.task_id))
             {
-                if hint.pid.is_none() && task.started_at == previous.started_at {
+                if hint.pid.is_none()
+                    && (task.source == previous.source
+                        || (hint.detect_cli && previous.source == "cli"))
+                    && task.started_at == previous.started_at
+                {
                     if let Some(previous_hint) = &previous.window_hint {
                         hint.pid = previous_hint
                             .pid
                             .filter(|pid| crate::platform::process_alive(*pid));
                         if hint.pid.is_some() {
                             hint.terminal_mux.clone_from(&previous_hint.terminal_mux);
+                            task.source.clone_from(&previous.source);
                         }
                     }
                 }
@@ -167,6 +177,8 @@ impl<S: LogSession> LogAdapter<S> {
 struct Cursor<S> {
     session: S,
     stamp: Option<(u64, SystemTime)>,
+    #[cfg(unix)]
+    file_id: Option<(u64, u64)>,
     offset: u64,
     anchor: Vec<u8>,
     partial: Vec<u8>,
@@ -174,12 +186,29 @@ struct Cursor<S> {
 }
 
 impl<S: LogSession> Cursor<S> {
-    fn read(&mut self, path: &Path, len: u64, modified: SystemTime) -> io::Result<()> {
-        if self.stamp == Some((len, modified)) {
+    fn read(
+        &mut self,
+        path: &Path,
+        metadata: &fs::Metadata,
+        modified: SystemTime,
+    ) -> io::Result<()> {
+        let len = metadata.len();
+        #[cfg(unix)]
+        let (same_file, file_id) = {
+            use std::os::unix::fs::MetadataExt;
+            let id = Some((metadata.dev(), metadata.ino()));
+            (self.file_id == id, id)
+        };
+        #[cfg(not(unix))]
+        let same_file = true;
+        if same_file && self.stamp == Some((len, modified)) {
             return Ok(());
         }
         let mut file = File::open(path)?;
-        let mut same = len >= self.offset;
+        // With changed metadata and the same fully-consumed size, an in-place
+        // rewrite can leave the final anchor untouched. Replay this file.
+        let mut same =
+            same_file && len >= self.offset && !(len == self.offset && self.stamp.is_some());
         if same && !self.anchor.is_empty() {
             let mut anchor = vec![0; self.anchor.len()];
             file.seek(SeekFrom::Start(self.offset - anchor.len() as u64))?;
@@ -188,10 +217,34 @@ impl<S: LogSession> Cursor<S> {
         if !same {
             *self = Self::default();
         }
+        #[cfg(unix)]
+        {
+            self.file_id = file_id;
+        }
         file.seek(SeekFrom::Start(self.offset))?;
-        // Bound this read to the observed length. A concurrent append is handled
-        // by the next poll, and an unfinished line is retained in memory.
-        let mut reader = BufReader::new((&mut file).take(len.saturating_sub(self.offset)));
+        let time = epoch_ms(modified);
+        if path.extension().is_some_and(|ext| ext == "zstd") {
+            let mut reader = BufReader::new(&mut file);
+            while let Some((next, lines)) = zstd_frames::read(&mut reader, self.offset, len)? {
+                self.lines(path, time, lines.as_slice())?;
+                self.offset = next;
+            }
+        } else {
+            // Bound this read to the observed length. A concurrent append is handled next poll.
+            let mut reader = BufReader::new((&mut file).take(len.saturating_sub(self.offset)));
+            self.offset += self.lines(path, time, &mut reader)?;
+        }
+        if self.offset > 0 {
+            self.anchor.resize(self.offset.min(1024) as usize, 0);
+            file.seek(SeekFrom::Start(self.offset - self.anchor.len() as u64))?;
+            file.read_exact(&mut self.anchor)?;
+        }
+        self.stamp = Some((len, modified));
+        Ok(())
+    }
+
+    fn lines(&mut self, path: &Path, time: u64, mut reader: impl BufRead) -> io::Result<u64> {
+        let mut consumed = 0;
         loop {
             let available = reader.fill_buf()?;
             if available.is_empty() {
@@ -205,25 +258,19 @@ impl<S: LogSession> Cursor<S> {
                 self.partial.clear();
                 self.skip_line = true;
             }
-            self.offset += count as u64;
+            consumed += count as u64;
             reader.consume(count);
             if last.is_some() {
                 if !self.skip_line {
                     if let Ok(row) = serde_json::from_slice::<Value>(&self.partial) {
-                        self.session.record(&row, path, epoch_ms(modified));
+                        self.session.record(&row, path, time);
                     }
                 }
                 self.partial.clear();
                 self.skip_line = false;
             }
         }
-        if self.offset > 0 {
-            self.anchor.resize(self.offset.min(1024) as usize, 0);
-            file.seek(SeekFrom::Start(self.offset - self.anchor.len() as u64))?;
-            file.read_exact(&mut self.anchor)?;
-        }
-        self.stamp = Some((len, modified));
-        Ok(())
+        Ok(consumed)
     }
 }
 
@@ -251,6 +298,20 @@ pub fn root_from(key: &str, home: &Path, suffix: &str) -> PathBuf {
     std::env::var_os(key)
         .filter(|value| !value.is_empty())
         .map_or_else(|| home.join(suffix), PathBuf::from)
+}
+
+pub fn client_root(
+    override_key: &str,
+    config_key: &str,
+    home: &Path,
+    config_dir: &str,
+    suffix: &str,
+) -> PathBuf {
+    root_from(
+        override_key,
+        &root_from(config_key, home, config_dir),
+        suffix,
+    )
 }
 
 pub fn preview(text: &str, limit: usize) -> String {
@@ -296,7 +357,7 @@ impl RoundClock {
 mod tests {
     use super::*;
     use crate::{
-        adapters::{antigravity, codex},
+        adapters::{antigravity, claude, codex, deepseek},
         config::Config,
         skins::SkinLibrary,
         state::{now_ms, TaskManager},
@@ -345,6 +406,376 @@ mod tests {
         };
         assert!(events.next().is_none());
         *task
+    }
+
+    #[test]
+    fn claude_reads_only_primary_human_rounds_and_waits_for_matching_results() {
+        let root = Fixture::new();
+        let t = now_ms();
+        let user = |time, text| json!({"type":"user","timestamp":time,"message":{"content":text}});
+        let assistant = |time, stop: Value, blocks: Value| json!({"type":"assistant","timestamp":time,"message":{"content":blocks,"stop_reason":stop,"model":"claude-sonnet-1m","usage":{"input_tokens":250000,"cache_read_input_tokens":200000,"cache_creation_input_tokens":50000}}});
+        let mut old = root.append_path("-home-project/old.jsonl");
+        line(&mut old, user(t - 2000, "History"));
+        line(&mut old, assistant(t - 1000, json!("end_turn"), json!([])));
+        for path in [
+            "-home-project/agent-old.jsonl",
+            "-home-project/session/subagents/extra.jsonl",
+            "subagents/direct.jsonl",
+        ] {
+            line(&mut root.append_path(path), user(t, "Child"));
+        }
+        let name = "-home-project/main.jsonl";
+        let mut transcript = root.append_path(name);
+        for key in ["isSidechain", "isMeta", "isSynthetic"] {
+            let mut record = user(t, "Synthetic input");
+            record[key] = Value::Bool(true);
+            line(&mut transcript, record);
+        }
+        line(
+            &mut transcript,
+            user(t, "<local-command-caveat>synthetic</local-command-caveat>"),
+        );
+        let mut adapter = LogAdapter::<claude::Claude>::new(root.0.clone(), claude::locate, t);
+        assert!(adapter.poll(t, |_| {}).is_empty());
+        line(
+            &mut transcript,
+            json!({"type":"user","timestamp":t,"cwd":"/tmp/Test Project","sessionId":"main","message":{"content":[{"type":"text","text":"Outline the demo"}]}}),
+        );
+        let task = only_task(adapter.poll(t, |_| {}));
+        assert_eq!(
+            (
+                task.task_id.as_str(),
+                task.source.as_str(),
+                task.title.as_str(),
+                task.project_name.as_str()
+            ),
+            ("claude:main", "cli", "Outline the demo", "Test Project")
+        );
+
+        let wait = assistant(
+            t + 1500,
+            json!("tool_use"),
+            json!([
+                {"type":"tool_use","name":"AskUserQuestion","id":"question"},
+                {"type":"tool_use","name":"ExitPlanMode","id":"plan"}
+            ]),
+        )
+        .to_string();
+        write!(transcript, "{}", &wait[..40]).unwrap();
+        assert!(adapter.poll(t + 1500, |_| {}).is_empty());
+        writeln!(transcript, "{}", &wait[40..]).unwrap();
+        let task = only_task(adapter.poll(t + 1500, |_| {}));
+        assert_eq!(
+            (task.state, task.context_pct, task.duration_sec),
+            (TaskState::Wait, Some(50), 1)
+        );
+        line(
+            &mut transcript,
+            assistant(t + 1650, json!("end_turn"), json!([])),
+        );
+        for id in ["question", "unrelated"] {
+            line(
+                &mut transcript,
+                json!({"type":"user","timestamp":t+1750,"message":{"content":[{"type":"tool_result","tool_use_id":id}]}}),
+            );
+        }
+        assert!(adapter.poll(t + 1750, |_| {}).is_empty());
+        line(
+            &mut transcript,
+            json!({"type":"user","timestamp":t+2200,"message":{"content":[{"type":"tool_result","tool_use_id":"plan"}]}}),
+        );
+        assert_eq!(
+            only_task(adapter.poll(t + 2200, |_| {})).state,
+            TaskState::Work
+        );
+        line(
+            &mut transcript,
+            json!({"type":"system","timestamp":t+3250,"subtype":"turn_duration"}),
+        );
+        let task = only_task(adapter.poll(t + 3250, |_| {}));
+        assert_eq!((task.state, task.duration_sec), (TaskState::Grin, 2));
+        let mut manager = TaskManager::default();
+        let config = Config::default();
+        let skins = SkinLibrary::default();
+        manager.apply(task.clone(), &config, &skins);
+        assert!(manager.dismiss("claude:main"));
+        assert!(!manager.apply(task, &config, &skins));
+        assert!(adapter.poll(t + 3300, |_| {}).is_empty());
+
+        line(&mut transcript, user(t + 4200, "Second round"));
+        let task = only_task(adapter.poll(t + 4200, |_| {}));
+        assert_eq!(task.started_at, t + 4200);
+        assert!(manager.apply(task, &config, &skins));
+        line(
+            &mut transcript,
+            json!({"type":"system","subtype":"permission_prompt","toolUseId":"run","timestamp":t+5100,"entrypoint":"claude-desktop"}),
+        );
+        let task = only_task(adapter.poll(t + 5100, |_| {}));
+        assert_eq!(
+            (task.state, task.source.as_str()),
+            (TaskState::Wait, "desktop")
+        );
+        line(
+            &mut transcript,
+            json!({"type":"system","subtype":"permission_resolved","toolUseId":"run","timestamp":t+7100}),
+        );
+        assert_eq!(
+            only_task(adapter.poll(t + 7100, |_| {})).state,
+            TaskState::Work
+        );
+        line(
+            &mut transcript,
+            json!({"type":"assistant","timestamp":t+8100,"message":{"stop_reason":"max_tokens","context_window":100000,"usage":{"input_tokens":25000,"cache_read_input_tokens":25000}}}),
+        );
+        let task = only_task(adapter.poll(t + 8100, |_| {}));
+        assert_eq!(
+            (task.state, task.context_pct, task.duration_sec),
+            (TaskState::Grin, Some(50), 1)
+        );
+    }
+
+    fn dsh_frame(rows: &[Value]) -> Vec<u8> {
+        let mut data = Vec::new();
+        for row in rows {
+            writeln!(data, "{row}").unwrap();
+        }
+        zstd_frames::fixture_frame(&data)
+    }
+
+    #[test]
+    fn compressed_dsh_commits_only_verified_frames_and_recovers_a_rewritten_tail() {
+        let root = Fixture::new();
+        let t = now_ms();
+        let name = "--project--/abc/session.v3.jsonl.zstd";
+        let path = root.0.join(name);
+        let mut file = root.append_path(name);
+        let event = |kind, time, data| json!({"type":kind,"time":time,"data":data});
+        let header = json!({"type":"session","version":3,"id":"abc","cwd":"/tmp/DSH Project","createdAt":t,"isSeeded":false,"delegationDepth":0});
+        file.write_all(&dsh_frame(&[header])).unwrap();
+        let mut adapter =
+            LogAdapter::<deepseek::DeepSeek>::new(root.0.clone(), deepseek::locate, t);
+        assert!(adapter.poll(t, |_| {}).is_empty());
+        file.write_all(&dsh_frame(&[
+            event("turn/start",t,json!({"turn":1})),
+            event("user/message",t+100,json!({"role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"Check a task"}]})),
+        ])).unwrap();
+        let task = only_task(adapter.poll(t + 100, |_| {}));
+        assert_eq!(
+            (
+                task.task_id.as_str(),
+                task.started_at,
+                task.title.as_str(),
+                task.project_name.as_str()
+            ),
+            ("dsh:abc", t, "Check a task", "DSH Project")
+        );
+
+        let asking = dsh_frame(&[event(
+            "approval/asked",
+            t + 1300,
+            json!({"id":"request","toolName":"read"}),
+        )]);
+        file.write_all(&asking[..asking.len() - 2]).unwrap();
+        assert!(adapter.poll(t + 1300, |_| {}).is_empty());
+        file.write_all(&asking[asking.len() - 2..]).unwrap();
+        assert_eq!(
+            only_task(adapter.poll(t + 1300, |_| {})).state,
+            TaskState::Wait
+        );
+        file.write_all(&dsh_frame(&[event(
+            "approval/decided",
+            t + 3700,
+            json!({"id":"request","outcome":"granted"}),
+        )]))
+        .unwrap();
+        assert_eq!(
+            only_task(adapter.poll(t + 3700, |_| {})).state,
+            TaskState::Work
+        );
+        file.write_all(&dsh_frame(&[
+            event("assistant/message",t+4100,json!({"contextWindow":100000,"usage":{"inputTokens":10000,"cacheReadTokens":40000,"cacheWriteTokens":10000},"message":{"content":[{"type":"tool-call","name":"ask_user_question"}]}})),
+            event("tool/call",t+4300,json!({"callId":"question","name":"ask_user_question"})),
+        ])).unwrap();
+        let task = only_task(adapter.poll(t + 4300, |_| {}));
+        assert_eq!((task.state, task.context_pct), (TaskState::Wait, Some(60)));
+        file.write_all(&dsh_frame(&[event(
+            "tool/result",
+            t + 6500,
+            json!({"message":{"role":"tool","toolCallId":"question"}}),
+        )]))
+        .unwrap();
+        assert_eq!(
+            only_task(adapter.poll(t + 6500, |_| {})).state,
+            TaskState::Work
+        );
+
+        let good_end = dsh_frame(&[event(
+            "turn/end",
+            t + 7600,
+            json!({"turn":1,"reason":{"kind":"completed"}}),
+        )]);
+        let offset = file.metadata().unwrap().len();
+        let mut bad_end = good_end.clone();
+        *bad_end.last_mut().unwrap() ^= 1;
+        file.write_all(&bad_end).unwrap();
+        assert!(adapter.poll(t + 7600, |_| {}).is_empty());
+        file.set_len(offset).unwrap();
+        file.write_all(&good_end).unwrap();
+        let task = only_task(adapter.poll(t + 7600, |_| {}));
+        assert_eq!(
+            (task.state, task.duration_sec, task.context_pct),
+            (TaskState::Grin, 3, Some(60))
+        );
+        let mut manager = TaskManager::default();
+        let config = Config::default();
+        let skins = SkinLibrary::default();
+        manager.apply(task.clone(), &config, &skins);
+        assert!(manager.dismiss("dsh:abc"));
+        assert!(!manager.apply(task, &config, &skins));
+        assert!(adapter.poll(t + 7800, |_| {}).is_empty());
+
+        // A replacement inode and shorter byte stream both need a fresh decoder/cursor.
+        let replacement = root.0.join("replacement.tmp");
+        fs::write(
+            &replacement,
+            dsh_frame(&[
+                event("turn/start", t + 8000, json!({"turn":2,"sessionId":"abc"})),
+                event("user/message", t + 8050, json!({"text":"Fresh round"})),
+            ]),
+        )
+        .unwrap();
+        fs::rename(replacement, path).unwrap();
+        let task = only_task(adapter.poll(t + 8050, |_| {}));
+        assert_eq!(
+            (task.started_at, task.state, task.title.as_str()),
+            (t + 8000, TaskState::Work, "Fresh round")
+        );
+        assert!(manager.apply(task, &config, &skins));
+    }
+
+    #[test]
+    fn plain_dsh_selects_newest_generation_and_ignores_inherited_and_subagent_records() {
+        let root = Fixture::new();
+        let t = now_ms();
+        let event = |kind, time, data| json!({"type":kind,"time":time,"data":data});
+        let mut old = root.append_path("projects/main/session.v1.jsonl");
+        line(
+            &mut old,
+            event("user/message", t, json!({"text":"Old generation"})),
+        );
+        let mut child = root.append_path("projects/child/session.jsonl");
+        line(
+            &mut child,
+            json!({"type":"session","id":"child","parentSession":"main","origin":"subagent","delegationDepth":1}),
+        );
+        line(
+            &mut child,
+            event("user/message", t, json!({"text":"child"})),
+        );
+        let mut current = root.append_path("projects/main/session.v4.jsonl");
+        line(
+            &mut current,
+            json!({"type":"session","id":"main","isSeeded":true,"parentSession":"old","source":"web"}),
+        );
+        line(
+            &mut current,
+            event("user/message", t, json!({"text":"Inherited"})),
+        );
+        line(
+            &mut current,
+            event("session/end-seed", t, json!({"inherited":true})),
+        );
+        line(
+            &mut current,
+            event(
+                "user/message",
+                t,
+                json!({"text":"Synthetic event","source":{"kind":"notice"}}),
+            ),
+        );
+        line(
+            &mut current,
+            event(
+                "user/message",
+                t,
+                json!({"text":"Subagent event","isSubagent":true}),
+            ),
+        );
+        let mut adapter =
+            LogAdapter::<deepseek::DeepSeek>::new(root.0.clone(), deepseek::locate, t);
+        assert!(adapter.poll(t, |_| {}).is_empty());
+        line(
+            &mut current,
+            event(
+                "user/message",
+                t + 500,
+                json!({"text":"One real input","workspacePath":"/tmp/R005"}),
+            ),
+        );
+        let task = only_task(adapter.poll(t + 500, |_| {}));
+        assert_eq!(
+            (
+                task.task_id.as_str(),
+                task.source.as_str(),
+                task.project_name.as_str()
+            ),
+            ("dsh:main", "desktop", "R005")
+        );
+        line(
+            &mut current,
+            event(
+                "approval/asked",
+                t + 750,
+                json!({"id":"child-ask","parentSessionId":"forked"}),
+            ),
+        );
+        assert!(adapter.poll(t + 750, |_| {}).is_empty());
+        line(
+            &mut current,
+            event(
+                "assistant/message",
+                t + 2000,
+                json!({"final":true,"message":{"content":[{"type":"tool-call"}]}}),
+            ),
+        );
+        assert!(adapter.poll(t + 2000, |_| {}).is_empty());
+        line(
+            &mut current,
+            event(
+                "assistant/message",
+                t + 2500,
+                json!({"final":true,"usage":{"prompt_tokens":64000,"prompt_cache_hit_tokens":32000}}),
+            ),
+        );
+        let task = only_task(adapter.poll(t + 2500, |_| {}));
+        assert_eq!((task.state, task.context_pct), (TaskState::Grin, Some(50)));
+        let mut restarted =
+            LogAdapter::<deepseek::DeepSeek>::new(root.0.clone(), deepseek::locate, t + 2600);
+        assert!(restarted.poll(t + 2600, |_| {}).is_empty());
+
+        let mut late_metadata = root.append_path("projects/late/session.jsonl");
+        line(
+            &mut late_metadata,
+            event("turn/start", t + 3000, json!({"turn":8,"sessionId":"late"})),
+        );
+        line(
+            &mut late_metadata,
+            event(
+                "user/message",
+                t + 3300,
+                json!({"turn":8,"text":"Later metadata","cwd":"/tmp/Other Project","entrypoint":"cli"}),
+            ),
+        );
+        let task = only_task(restarted.poll(t + 3300, |_| {}));
+        assert_eq!(
+            (
+                task.task_id.as_str(),
+                task.source.as_str(),
+                task.project_name.as_str(),
+                task.started_at
+            ),
+            ("dsh:late", "cli", "Other Project", t + 3000)
+        );
     }
 
     #[test]

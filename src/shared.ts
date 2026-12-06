@@ -97,6 +97,8 @@ export interface AppSnapshot {
   adapters: {
     antigravity: SourceStatus;
     codex: SourceStatus;
+    claude: SourceStatus;
+    deepseek: SourceStatus;
     httpAddress: string | null;
   };
 }

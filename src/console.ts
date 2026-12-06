@@ -221,6 +221,8 @@ function renderAdapters({ config, tasks: allTasks, adapters }: AppSnapshot) {
     <article class="panel-card">
       ${settingRow('Antigravity 本地状态适配器', badge(adapters.antigravity), `${adapters.antigravity.active} 个活跃会话`)}
       ${settingRow('Codex Desktop 与终端 CLI', badge(adapters.codex), `${adapters.codex.active} 个活跃会话`)}
+      ${settingRow('Claude Code 本地状态适配器', badge(adapters.claude), `${adapters.claude.active} 个活跃会话`)}
+      ${settingRow('DeepSeek Harness 本地状态适配器', badge(adapters.deepseek), `${adapters.deepseek.active} 个活跃会话`)}
       ${settingRow('本地事件接收口', `<span class="mono-val">${escapeText(adapters.httpAddress ?? '未启动')}</span>`)}
     </article>
     <h2 class="section-title">窗口匹配偏好</h2>

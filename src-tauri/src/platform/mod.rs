@@ -23,6 +23,8 @@ pub struct WindowHint {
     #[serde(skip)]
     pub cli: bool,
     #[serde(skip)]
+    pub detect_cli: bool,
+    #[serde(skip)]
     pub terminal_match: Option<String>,
     #[serde(skip)]
     pub launch_command: Option<String>,

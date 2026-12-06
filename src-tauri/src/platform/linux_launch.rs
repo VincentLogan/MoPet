@@ -43,22 +43,39 @@ pub fn client(agent_id: Option<&str>) -> Option<Client> {
             install_paths: &["/usr/lib/chatgpt/ChatGPT", "/opt/ChatGPT/ChatGPT"],
         },
         "claude" => Client {
-            name: "Claude",
-            identities: &["claude"],
-            executables: &["claude-desktop", "Claude"],
+            name: "Claude Code",
+            identities: &["claude", "claudedesktop", "claudecode"],
+            executables: &["claude-desktop", "anthropic-claude", "Claude"],
             desktop_entries: &[
                 "claude-desktop.desktop",
                 "claude.desktop",
                 "com.anthropic.Claude.desktop",
+                "com.anthropic.claude.desktop",
             ],
-            install_paths: &["/opt/Claude/Claude"],
+            install_paths: &["/opt/Claude/Claude", "/usr/lib/claude-desktop/claude"],
         },
         "deepseek" => Client {
-            name: "DeepSeek",
-            identities: &["deepseek"],
-            executables: &["deepseek-desktop", "DeepSeek"],
-            desktop_entries: &["deepseek-desktop.desktop", "deepseek.desktop"],
-            install_paths: &["/opt/DeepSeek/DeepSeek"],
+            name: "DeepSeek Harness",
+            identities: &[
+                "deepseek",
+                "deepseek-harness",
+                "deepseekharness",
+                "dsh",
+                "dshdesktop",
+            ],
+            executables: &[
+                "dsh-desktop",
+                "deepseek-harness",
+                "deepseek-desktop",
+                "DeepSeek",
+            ],
+            desktop_entries: &[
+                "deepseek-harness.desktop",
+                "dsh-desktop.desktop",
+                "deepseek-desktop.desktop",
+                "deepseek.desktop",
+            ],
+            install_paths: &["/opt/DeepSeek/DeepSeek", "/opt/DeepSeek Harness/DeepSeek"],
         },
         _ => return None,
     })
@@ -236,6 +253,37 @@ pub fn launch(hint: &WindowHint, client: Option<&Client>) -> FocusResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_claude_and_dsh_desktop_launchers_without_using_the_bare_cli() {
+        let root = env::temp_dir().join(format!("mopet-r005-launchers-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        for name in ["claude", "dsh", "dsh-desktop"] {
+            let path = root.join(name);
+            fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let dirs = std::slice::from_ref(&root);
+        for (id, name, expected) in [
+            ("claude", "com.anthropic.claude.desktop", None),
+            ("deepseek", "deepseek-harness.desktop", Some("dsh-desktop")),
+        ] {
+            fs::write(root.join(name), "[Desktop Entry]\nName=Fixture\n").unwrap();
+            let hint = WindowHint {
+                agent_id: Some(id.into()),
+                ..Default::default()
+            };
+            let app = client(Some(id)).unwrap();
+            let found = entries(&hint, Some(&app), dirs, dirs, None);
+            let mut expected_entries = Vec::new();
+            if let Some(exe) = expected {
+                expected_entries.push(Entry::Executable(root.join(exe)));
+            }
+            expected_entries.push(Entry::Desktop(root.join(name)));
+            assert_eq!(&found[..expected_entries.len()], expected_entries);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn configured_command_that_immediately_fails_is_reported() {

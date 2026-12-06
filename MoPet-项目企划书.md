@@ -164,5 +164,6 @@
 | **R002** | **动效手感校准 + 单宠拖拽换位排序** | 透明叠层去滤镜、五帧共享预解码、主槽位原地切换与首开卡片预热；校准纯两段柔和动效、400ms 回弹与 1 秒闭眼分离；实现编队内单宠拖拽换位（持久化）与脱离编队四边吸附共存。 |
 | **R003** | **一期真实适配器：Antigravity + Codex（含终端 CLI）** | 实现 Antigravity 本地只读会话适配器（过滤子代理、思考时长与上下文占比）、Codex Desktop/CLI 会话与进程监听适配器、Linux X11 进程树反查终端窗口（含 `tmux`/`kitty` 增强）以及 `127.0.0.1` 本地事件接收口；总控制台展示实时适配状态。 |
 | **R004** | **核心体验修复：窗口识别唤起 + 原版动效 1:1 复刻** | 修复 Linux X11 按 `WM_CLASS` + 进程身份识别 Antigravity / ChatGPT(Codex) 桌面端并支持待机卡片一键切窗/自动启动；1:1 复刻原版 `gemini-neko-cockpit` 动效曲线（`idle` 纯垂直浮、`0.68s` 吃米、`0.24s` Q 弹回弹、`2.4s` 限时 `grin` 庆祝），升级高 DPI `<canvas>` 亚像素绘制根治 WebKitGTK 横向像素抽搐。 |
-| **R005** | **Linux 桌面软件封装与二期 Agent 扩展** | 开启 Tauri Linux 正式打包（`.deb` / `.AppImage`、图标、桌面入口、开机自启与皮肤打包/同步策略）；接入 Claude Code、DeepSeek 适配器并补齐离线轻提示音效。 |
-| **R006** | **三端跨平台移植与开源发布** | 落地 `platform/windows.rs` 与 `platform/macos.rs` 实现；配置 GitHub Actions 三端构建与开源发布文档。 |
+| **R005** | **二期适配器补全：Claude Code & DeepSeek Harness（DSH）** | 按与 Antigravity / Codex 统一的只读架构接入 Claude Code（`~/.claude/projects/` JSONL、子代理过滤、`/proc` CLI 绑定）与 DeepSeek Harness（`~/.dsh/sessions/` `.jsonl` 与多帧 `.jsonl.zstd` 增量解析、审批/工具生命周期、`/proc` CLI 与桌面端识别）；总控制台四家适配器实时状态与完整隔离联调测试。 |
+| **R006** | **Linux 桌面软件正式封装与日常化体验** | 启用 Tauri v2 Linux 打包（`.deb` / `.AppImage`、桌面图标与 `.desktop` 菜单入口、release 皮肤随包安装/同步策略、可选 XDG 开机自启与离线轻提示音效）。 |
+| **R007** | **三端跨平台移植与开源发布** | 落地 `platform/windows.rs` 与 `platform/macos.rs` 实现；配置 GitHub Actions 三端构建与开源发布文档。 |
