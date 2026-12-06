@@ -1,0 +1,1364 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MoPet — UI 交互设计原型（Starlight Acrylic）</title>
+  <link rel="stylesheet" href="./tokens.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: var(--mp-font-sans);
+      color: var(--mp-text-primary);
+      background: #0c0f1a;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ================================================================
+       Simulated Linux Desktop Backdrop (Preview Chrome Only)
+       ================================================================ */
+    .desktop-stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background:
+        radial-gradient(900px 600px at 14% 18%, rgba(99, 102, 241, 0.24), transparent 62%),
+        radial-gradient(760px 540px at 84% 22%, rgba(192, 132, 252, 0.18), transparent 60%),
+        radial-gradient(640px 480px at 66% 88%, rgba(56, 189, 248, 0.15), transparent 62%),
+        linear-gradient(145deg, #0b0e19 0%, #121629 52%, #0e1322 100%);
+      transition: background 0.35s var(--mp-ease-out);
+    }
+    [data-theme="light"] .desktop-stage {
+      background:
+        radial-gradient(900px 600px at 16% 18%, rgba(139, 149, 255, 0.25), transparent 62%),
+        radial-gradient(760px 540px at 84% 20%, rgba(196, 155, 255, 0.22), transparent 60%),
+        radial-gradient(640px 480px at 66% 88%, rgba(56, 189, 248, 0.18), transparent 62%),
+        linear-gradient(145deg, #edf0fa 0%, #e4e9f7 52%, #eef2fc 100%);
+    }
+
+    /* Top GNOME-like Bar + Preview Controls */
+    .top-bar {
+      position: relative;
+      z-index: 40;
+      height: 40px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: rgba(10, 12, 22, 0.62);
+      backdrop-filter: blur(18px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+      color: rgba(244, 246, 255, 0.88);
+    }
+    [data-theme="light"] .top-bar {
+      background: rgba(255, 255, 255, 0.72);
+      border-bottom: 1px solid rgba(30, 36, 66, 0.08);
+      color: #1f243b;
+    }
+    .bar-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .brand-chip { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; padding-right: 8px; }
+    .brand-dot {
+      width: 9px; height: 9px; border-radius: 50%;
+      background: linear-gradient(135deg, var(--mp-agent-antigravity), var(--mp-agent-codex));
+      box-shadow: 0 0 10px rgba(139, 149, 255, 0.8);
+    }
+    .sim-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.06);
+      color: inherit;
+      font-size: 11.5px;
+      font-family: inherit;
+      padding: 4px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.18s var(--mp-ease-out);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    [data-theme="light"] .sim-btn {
+      border-color: rgba(30, 36, 66, 0.12);
+      background: rgba(30, 36, 66, 0.05);
+    }
+    .sim-btn:hover { background: rgba(139, 149, 255, 0.2); border-color: rgba(139, 149, 255, 0.45); }
+    .sim-btn.active { background: rgba(139, 149, 255, 0.28); border-color: rgba(139, 149, 255, 0.65); font-weight: 600; }
+    .tray-btn {
+      padding: 4px 11px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, rgba(139, 149, 255, 0.24), rgba(196, 155, 255, 0.24));
+      border: 1px solid rgba(167, 139, 250, 0.45);
+      font-weight: 500;
+    }
+
+    /* Ambient Fake Workspace Windows */
+    .mock-workspace {
+      position: absolute;
+      inset: 56px 24px 24px 24px;
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 18px;
+      pointer-events: none;
+      opacity: 0.88;
+    }
+    .mock-win {
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(14, 17, 29, 0.66);
+      backdrop-filter: blur(10px);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+      transition: box-shadow 0.35s var(--mp-ease-out), border-color 0.35s var(--mp-ease-out);
+    }
+    [data-theme="light"] .mock-win {
+      background: rgba(255, 255, 255, 0.68);
+      border-color: rgba(30, 36, 66, 0.09);
+      box-shadow: 0 18px 40px rgba(30, 36, 66, 0.08);
+    }
+    .mock-win.focused-flash {
+      border-color: rgba(139, 149, 255, 0.78);
+      box-shadow: 0 0 0 2px rgba(139, 149, 255, 0.32), 0 22px 54px rgba(139, 149, 255, 0.22);
+    }
+    .mock-win-head {
+      height: 34px;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      font-size: 11.5px;
+      color: var(--mp-text-muted);
+    }
+    [data-theme="light"] .mock-win-head { border-bottom-color: rgba(30, 36, 66, 0.07); }
+    .traffic { display: flex; gap: 6px; }
+    .traffic span { width: 9px; height: 9px; border-radius: 50%; opacity: 0.75; }
+    .mock-code {
+      padding: 18px 20px;
+      font-family: var(--mp-font-mono);
+      font-size: 12px;
+      line-height: 1.75;
+      color: var(--mp-text-secondary);
+      white-space: pre;
+      overflow: hidden;
+    }
+    .kw { color: #a78bfa; }
+    .fn { color: #7dd3fc; }
+    .str { color: #6ee7b7; }
+    .cm { color: var(--mp-text-muted); }
+    [data-theme="light"] .kw { color: #6d28d9; }
+    [data-theme="light"] .fn { color: #0284c7; }
+    [data-theme="light"] .str { color: #059669; }
+
+    /* Jump Toast Feedback */
+    .jump-toast {
+      position: fixed;
+      top: 52px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
+      z-index: 90;
+      padding: 7px 15px;
+      border-radius: 999px;
+      background: var(--mp-surface-glass-strong);
+      backdrop-filter: var(--mp-blur-card);
+      border: 1px solid var(--mp-border-strong);
+      box-shadow: var(--mp-shadow-card);
+      font-size: 12px;
+      color: var(--mp-text-primary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.28s var(--mp-ease-spring);
+    }
+    .jump-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .guide-pill {
+      position: fixed;
+      left: 24px;
+      bottom: 20px;
+      z-index: 30;
+      padding: 9px 14px;
+      border-radius: 14px;
+      background: var(--mp-surface-glass);
+      backdrop-filter: var(--mp-blur-card);
+      border: 1px solid var(--mp-border);
+      box-shadow: var(--mp-shadow-card);
+      font-size: 11.5px;
+      line-height: 1.6;
+      color: var(--mp-text-secondary);
+      max-width: 340px;
+    }
+    .guide-pill strong { color: var(--mp-text-primary); font-weight: 600; }
+
+    /* ================================================================
+       MOPET REAL COMPONENT 1: Adaptive 4-Edge Pet Dock (Pure Sprites)
+       ================================================================ */
+    .mopet-dock {
+      position: fixed;
+      z-index: 60;
+      display: flex;
+      align-items: flex-end;
+      gap: var(--mp-pet-gap);
+      padding: 0;
+      transition: left 0.34s var(--mp-ease-spring), top 0.34s var(--mp-ease-spring),
+                  right 0.34s var(--mp-ease-spring), bottom 0.34s var(--mp-ease-spring);
+      cursor: grab;
+    }
+    .mopet-dock.dragging { transition: none; cursor: grabbing; }
+
+    .mopet-dock[data-edge="bottom-right"] { right: 18px; bottom: 0; flex-direction: row; align-items: flex-end; }
+    .mopet-dock[data-edge="bottom"] { left: 50%; bottom: 0; transform: translateX(-50%); flex-direction: row; align-items: flex-end; }
+    .mopet-dock[data-edge="top"] { left: 50%; top: 40px; transform: translateX(-50%); flex-direction: row; align-items: flex-start; }
+    .mopet-dock[data-edge="right"] { right: 0; bottom: 42px; flex-direction: column; align-items: flex-end; }
+    .mopet-dock[data-edge="left"] { left: 0; bottom: 42px; flex-direction: column; align-items: flex-start; }
+
+    .pet-slot {
+      position: relative;
+      width: var(--mp-pet-size);
+      height: var(--mp-pet-size);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      animation: mp-clone-enter 0.36s var(--mp-ease-spring) both;
+    }
+    .pet-slot.retiring { animation: mp-clone-exit 0.28s var(--mp-ease-in-out) forwards; pointer-events: none; }
+
+    .pet-sprite-wrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      transform-origin: 50% 100%;
+      cursor: pointer;
+    }
+    .pet-sprite-wrap.anim-breathe { animation: mp-breathe 4.2s var(--mp-ease-in-out) infinite; }
+    .pet-sprite-wrap.anim-work { animation: mp-work-bob 1.15s var(--mp-ease-in-out) infinite; }
+    .pet-sprite-wrap.anim-wait { animation: mp-wait-hop 2.6s var(--mp-ease-out) infinite; }
+    .pet-sprite-wrap.anim-grin { animation: mp-grin-cheer 0.85s var(--mp-ease-spring) 1; }
+    .pet-sprite-wrap.poking { animation: mp-poke-squish 0.34s var(--mp-ease-spring) 1 !important; }
+
+    .pet-img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      object-position: bottom center;
+      filter: var(--mp-shadow-pet);
+      pointer-events: none;
+      transition: transform 0.2s var(--mp-ease-out), filter 0.25s ease;
+    }
+    .mopet-dock[data-edge="left"][data-mirror="true"] .pet-img { transform: scaleX(-1); }
+    .pet-slot:hover .pet-img { filter: drop-shadow(0 8px 20px rgba(139, 149, 255, 0.36)); }
+
+    /* Subtle Ground Halo (unobtrusive, below sprite) */
+    .pet-aura {
+      position: absolute;
+      bottom: 2px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 62%;
+      height: 10px;
+      border-radius: 50%;
+      pointer-events: none;
+      opacity: 0;
+      filter: blur(7px);
+      transition: opacity 0.3s ease;
+    }
+    .pet-slot[data-state="wait"] .pet-aura { opacity: 0.62; background: var(--mp-state-wait); }
+    .pet-slot[data-state="grin"] .pet-aura { opacity: 0.56; background: var(--mp-state-grin); }
+
+    /* Clone Index Pill (only when same skin is reused) */
+    .clone-badge {
+      position: absolute;
+      top: 4px;
+      left: 4px;
+      z-index: 4;
+      padding: 1px 5px;
+      border-radius: var(--mp-radius-pill);
+      background: var(--mp-surface-glass-strong);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--mp-border-strong);
+      font-family: var(--mp-font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      color: var(--mp-text-primary);
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.26);
+      pointer-events: none;
+    }
+
+    .particle {
+      position: absolute;
+      left: 50%;
+      top: 28%;
+      font-size: 13px;
+      pointer-events: none;
+      z-index: 20;
+      animation: mp-particle-float 0.78s var(--mp-ease-out) forwards;
+    }
+
+    /* ================================================================
+       MOPET REAL COMPONENT 2: Compact Info Card & Easter Egg Bubble
+       ================================================================ */
+    .pet-popover {
+      position: absolute;
+      z-index: 30;
+      animation: mp-card-in 0.24s var(--mp-ease-spring) both;
+      cursor: default;
+    }
+    .mopet-dock[data-edge="bottom-right"] .pet-popover,
+    .mopet-dock[data-edge="bottom"] .pet-popover { bottom: calc(100% + 10px); right: -4px; }
+    .mopet-dock[data-edge="top"] .pet-popover { top: calc(100% + 10px); right: -4px; }
+    .mopet-dock[data-edge="right"] .pet-popover { right: calc(100% + 10px); bottom: 4px; }
+    .mopet-dock[data-edge="left"] .pet-popover { left: calc(100% + 10px); bottom: 4px; }
+
+    /* Click State 1: Compact Horizontal-Bar Info Card (Clickable to Jump) */
+    .info-card {
+      position: relative;
+      width: var(--mp-card-width);
+      padding: 9px 11px 10px;
+      border-radius: var(--mp-radius-card);
+      background: var(--mp-surface-glass);
+      backdrop-filter: var(--mp-blur-card);
+      border: 1px solid var(--mp-border);
+      box-shadow: var(--mp-shadow-card);
+      overflow: hidden;
+      cursor: pointer;
+      transition: transform 0.16s var(--mp-ease-out), border-color 0.2s ease, background 0.2s ease;
+    }
+    .info-card::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--agent-color, #8b95ff), var(--agent-color-2, #c084fc), transparent);
+      opacity: 0.85;
+    }
+    .info-card[data-state="wait"] { border-color: var(--mp-state-wait-border); }
+    .info-card[data-state="wait"]::before { background: linear-gradient(90deg, transparent, #f59e0b, #fbbf24, transparent); }
+    .info-card[data-state="grin"] { border-color: var(--mp-state-grin-border); }
+    .info-card[data-state="grin"]::before { background: linear-gradient(90deg, transparent, #34d399, #6ee7b7, transparent); }
+    .info-card:hover {
+      transform: translateY(-1px);
+      border-color: var(--mp-border-strong);
+      background: var(--mp-surface-glass-strong);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 5px;
+    }
+    .agent-identity { display: flex; align-items: center; gap: 5px; min-width: 0; }
+    .agent-dot {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--agent-color), var(--agent-color-2));
+      box-shadow: 0 0 6px var(--agent-color);
+      flex-shrink: 0;
+    }
+    .agent-label { font-size: 10.5px; font-weight: 600; color: var(--mp-text-secondary); white-space: nowrap; }
+    .source-tag {
+      font-size: 9px;
+      font-family: var(--mp-font-mono);
+      padding: 0.5px 5px;
+      border-radius: 5px;
+      background: var(--mp-surface-pill);
+      color: var(--mp-text-muted);
+      border: 1px solid var(--mp-border);
+    }
+    .header-right { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .state-tag {
+      font-size: 9.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: var(--mp-radius-pill);
+    }
+    .state-tag.work { background: var(--agent-soft); color: var(--agent-color); }
+    .state-tag.wait { background: var(--mp-state-wait-soft); color: #f59e0b; }
+    .state-tag.grin { background: var(--mp-state-grin-soft); color: #34d399; }
+    [data-theme="light"] .state-tag.grin { color: #059669; }
+    .state-tag.idle { background: var(--mp-surface-pill); color: var(--mp-text-muted); }
+
+    .card-dismiss {
+      width: 16px;
+      height: 16px;
+      border: none;
+      border-radius: 50%;
+      background: transparent;
+      color: var(--mp-text-muted);
+      font-size: 12px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .card-dismiss:hover { background: var(--mp-surface-hover); color: var(--mp-text-primary); }
+
+    .task-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      line-height: 1.38;
+      color: var(--mp-text-primary);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      margin-bottom: 5px;
+    }
+    .task-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 10px;
+      color: var(--mp-text-muted);
+    }
+    .project-pill {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 112px;
+    }
+    .think-timer {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: var(--mp-surface-pill);
+      color: var(--mp-text-primary);
+      font-family: var(--mp-font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+
+    /* Ultra-Compact Single-Line Horizontal Metric Strips */
+    .metrics-strips {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-top: 7px;
+      padding-top: 7px;
+      border-top: 1px solid var(--mp-border);
+    }
+    .hbar-row {
+      display: grid;
+      grid-template-columns: 36px 1fr 28px;
+      align-items: center;
+      gap: 7px;
+      font-size: 10px;
+      line-height: 1.1;
+    }
+    .hbar-label {
+      color: var(--mp-text-muted);
+      white-space: nowrap;
+    }
+    .hbar-track {
+      height: 4px;
+      width: 100%;
+      border-radius: 999px;
+      background: var(--mp-surface-track);
+      overflow: hidden;
+    }
+    .hbar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--agent-color), var(--agent-color-2));
+      transition: width 0.35s var(--mp-ease-out);
+    }
+    .hbar-fill.warn { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+    .hbar-fill.high { background: linear-gradient(90deg, #fb7185, #f43f5e); }
+    .hbar-val {
+      font-family: var(--mp-font-mono);
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      text-align: right;
+      color: var(--mp-text-secondary);
+    }
+
+    .auto-close-line {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 1.5px;
+      background: linear-gradient(90deg, var(--agent-color), var(--agent-color-2));
+      opacity: 0.45;
+    }
+
+    /* Click State 2: Compact Easter Egg Bubble (Does NOT trigger jump) */
+    .easter-bubble {
+      position: relative;
+      width: 196px;
+      padding: 9px 11px;
+      border-radius: var(--mp-radius-bubble);
+      background: var(--mp-surface-glass);
+      backdrop-filter: var(--mp-blur-card);
+      border: 1px solid var(--agent-border, var(--mp-border-strong));
+      box-shadow: var(--mp-shadow-card);
+      cursor: default;
+    }
+    .easter-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--agent-color, #a78bfa);
+    }
+    .easter-text { font-size: 11.5px; line-height: 1.5; color: var(--mp-text-primary); }
+    .easter-tail {
+      position: absolute;
+      bottom: -5px;
+      right: 32px;
+      width: 9px;
+      height: 9px;
+      background: var(--mp-surface-glass);
+      border-right: 1px solid var(--agent-border, var(--mp-border-strong));
+      border-bottom: 1px solid var(--agent-border, var(--mp-border-strong));
+      transform: rotate(45deg);
+    }
+    .mopet-dock[data-edge="top"] .easter-tail,
+    .mopet-dock[data-edge="left"] .easter-tail,
+    .mopet-dock[data-edge="right"] .easter-tail { display: none; }
+
+    /* ================================================================
+       MOPET REAL COMPONENT 3: Right-Click Control Center & Settings UI
+       ================================================================ */
+    .settings-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(6, 8, 18, 0.42);
+      backdrop-filter: blur(4px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s var(--mp-ease-out);
+    }
+    .settings-backdrop.open { opacity: 1; pointer-events: auto; }
+    .settings-window {
+      width: min(760px, 92vw);
+      height: min(530px, 84vh);
+      border-radius: var(--mp-radius-window);
+      background: var(--mp-surface-panel);
+      backdrop-filter: var(--mp-blur-window);
+      border: 1px solid var(--mp-border-strong);
+      box-shadow: var(--mp-shadow-window);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transform: translateY(10px) scale(0.97);
+      transition: transform 0.28s var(--mp-ease-spring);
+    }
+    .settings-backdrop.open .settings-window { transform: translateY(0) scale(1); }
+    .win-titlebar {
+      height: 48px;
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--mp-border);
+      flex-shrink: 0;
+    }
+    .win-title { display: flex; align-items: center; gap: 9px; font-size: 13.5px; font-weight: 650; }
+    .win-badge {
+      font-size: 10.5px; font-weight: 500; padding: 2px 8px; border-radius: 999px;
+      background: var(--mp-surface-pill); color: var(--mp-text-muted); border: 1px solid var(--mp-border);
+    }
+    .win-close {
+      width: 28px; height: 28px; border-radius: 9px; border: 1px solid transparent;
+      background: transparent; color: var(--mp-text-secondary); font-size: 16px;
+      cursor: pointer; display: grid; place-items: center;
+    }
+    .win-close:hover { background: var(--mp-surface-hover); border-color: var(--mp-border); color: var(--mp-text-primary); }
+
+    .win-body { flex: 1; display: grid; grid-template-columns: 168px 1fr; min-height: 0; }
+    .win-nav { padding: 14px 10px; border-right: 1px solid var(--mp-border); display: flex; flex-direction: column; gap: 4px; }
+    .nav-item {
+      appearance: none; border: 1px solid transparent; background: transparent;
+      color: var(--mp-text-secondary); font-family: inherit; font-size: 12.5px; font-weight: 500;
+      padding: 9px 11px; border-radius: 11px; text-align: left; cursor: pointer;
+      display: flex; align-items: center; gap: 9px; transition: all 0.16s var(--mp-ease-out);
+    }
+    .nav-item:hover { background: var(--mp-surface-hover); color: var(--mp-text-primary); }
+    .nav-item.active {
+      background: linear-gradient(135deg, rgba(139, 149, 255, 0.2), rgba(196, 155, 255, 0.14));
+      border-color: rgba(139, 149, 255, 0.32); color: var(--mp-text-primary); font-weight: 600;
+    }
+
+    .win-content { padding: 16px 20px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+    .section-title { font-size: 11.5px; font-weight: 600; letter-spacing: 0.03em; color: var(--mp-text-muted); margin-bottom: -4px; }
+    .panel-card {
+      padding: 14px; border-radius: 14px; background: var(--mp-surface-elevated);
+      border: 1px solid var(--mp-border); display: flex; flex-direction: column; gap: 11px;
+    }
+    .agent-card-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .agent-card-info { display: flex; align-items: center; gap: 11px; }
+    .agent-thumb {
+      width: 44px; height: 44px; border-radius: 12px; background: var(--mp-surface-pill);
+      border: 1px solid var(--mp-border); overflow: hidden; flex-shrink: 0;
+      display: flex; align-items: flex-end; justify-content: center;
+    }
+    .agent-thumb img { width: 100%; height: 100%; object-fit: contain; }
+    .agent-name { font-size: 13.5px; font-weight: 650; display: flex; align-items: center; gap: 7px; }
+    .phase-pill {
+      font-size: 10px; padding: 1px 6px; border-radius: 999px;
+      background: var(--mp-surface-pill); color: var(--mp-text-muted); border: 1px solid var(--mp-border); font-weight: 500;
+    }
+    .agent-desc { font-size: 11.5px; color: var(--mp-text-secondary); margin-top: 2px; }
+
+    .switch {
+      position: relative; width: 40px; height: 22px; border-radius: 999px;
+      background: var(--mp-surface-track); border: 1px solid var(--mp-border); cursor: pointer;
+      transition: all 0.2s var(--mp-ease-out); flex-shrink: 0;
+    }
+    .switch::after {
+      content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+      border-radius: 50%; background: #fff; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
+      transition: transform 0.22s var(--mp-ease-spring);
+    }
+    .switch.on { background: linear-gradient(135deg, var(--mp-agent-antigravity), var(--mp-agent-codex)); border-color: transparent; }
+    .switch.on::after { transform: translateX(18px); }
+
+    .skin-strip { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .skin-chip {
+      display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px 4px 5px;
+      border-radius: 10px; border: 1px solid var(--mp-border); background: var(--mp-surface-pill);
+      color: var(--mp-text-secondary); font-size: 11.5px; cursor: pointer;
+    }
+    .skin-chip img { width: 22px; height: 22px; border-radius: 6px; object-fit: contain; }
+    .skin-chip.active { border-color: rgba(139, 149, 255, 0.65); background: rgba(139, 149, 255, 0.18); color: var(--mp-text-primary); font-weight: 600; }
+
+    .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+    .setting-label { font-size: 12.5px; font-weight: 550; }
+    .setting-hint { font-size: 11px; color: var(--mp-text-muted); margin-top: 2px; }
+    .range-wrap { display: flex; align-items: center; gap: 10px; }
+    .range-wrap input[type="range"] { width: 130px; accent-color: #8b95ff; }
+    .mono-val { font-family: var(--mp-font-mono); font-size: 11.5px; min-width: 44px; text-align: right; color: var(--mp-text-secondary); }
+
+    .edge-monitor {
+      position: relative; height: 118px; border-radius: 12px;
+      background: rgba(10, 12, 24, 0.45); border: 1px solid var(--mp-border); display: grid; place-items: center;
+    }
+    [data-theme="light"] .edge-monitor { background: rgba(30, 36, 66, 0.05); }
+    .edge-btn {
+      position: absolute; border: 1px solid var(--mp-border-strong); background: var(--mp-surface-glass);
+      color: var(--mp-text-secondary); font-size: 11px; font-family: inherit; padding: 4px 10px; border-radius: 8px; cursor: pointer;
+    }
+    .edge-btn:hover, .edge-btn.active { background: rgba(139, 149, 255, 0.28); border-color: rgba(139, 149, 255, 0.7); color: var(--mp-text-primary); font-weight: 600; }
+    .edge-btn.pos-top { top: 8px; left: 50%; transform: translateX(-50%); }
+    .edge-btn.pos-bottom { bottom: 8px; left: 50%; transform: translateX(-50%); }
+    .edge-btn.pos-br { bottom: 8px; right: 10px; }
+    .edge-btn.pos-left { left: 10px; top: 50%; transform: translateY(-50%); }
+    .edge-btn.pos-right { right: 10px; top: 50%; transform: translateY(-50%); }
+
+    .seg-group { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--mp-surface-pill); border: 1px solid var(--mp-border); gap: 2px; }
+    .seg-btn { border: none; background: transparent; color: var(--mp-text-secondary); font-family: inherit; font-size: 11.5px; padding: 4px 10px; border-radius: 7px; cursor: pointer; }
+    .seg-btn.active { background: rgba(139, 149, 255, 0.28); color: var(--mp-text-primary); font-weight: 600; }
+
+    .quote-list { display: flex; flex-direction: column; gap: 6px; }
+    .quote-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 9px; background: var(--mp-surface-pill); font-size: 12px; }
+    .quote-input-row { display: flex; gap: 8px; margin-top: 4px; }
+    .quote-input { flex: 1; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--mp-border); background: var(--mp-surface-glass); color: var(--mp-text-primary); font-family: inherit; font-size: 12px; outline: none; }
+    .quote-input:focus { border-color: rgba(139, 149, 255, 0.65); }
+
+    .cli-pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 8px;
+      background: rgba(52, 211, 153, 0.14); border: 1px solid rgba(52, 211, 153, 0.34);
+      color: #34d399; font-size: 11px; font-weight: 600;
+    }
+    [data-theme="light"] .cli-pill { color: #047857; }
+  </style>
+</head>
+<body>
+  <div class="desktop-stage" id="stage">
+    <div class="top-bar">
+      <div class="bar-group">
+        <span class="brand-chip"><span class="brand-dot"></span>MoPet UI 交互原型</span>
+        <button class="sim-btn" id="btnSpawnAG">+ 新增 Antigravity 任务</button>
+        <button class="sim-btn" id="btnSpawnCodex">+ 新增 Codex CLI 任务</button>
+        <button class="sim-btn" id="btnCycleState">切换状态演示</button>
+      </div>
+      <div class="bar-group">
+        <button class="sim-btn active" data-edge-btn="bottom-right">右下</button>
+        <button class="sim-btn" data-edge-btn="right">右侧</button>
+        <button class="sim-btn" data-edge-btn="left">左侧</button>
+        <button class="sim-btn" data-edge-btn="top">顶部</button>
+        <button class="sim-btn" id="btnTheme">☀ 浅色</button>
+        <button class="sim-btn tray-btn" id="btnTray">✦ 托盘 / 总控制台</button>
+      </div>
+    </div>
+
+    <div class="mock-workspace">
+      <div class="mock-win" id="winAntigravity">
+        <div class="mock-win-head">
+          <div class="traffic">
+            <span style="background:#fb7185"></span>
+            <span style="background:#fbbf24"></span>
+            <span style="background:#34d399"></span>
+          </div>
+          <span>Antigravity — MoPet</span>
+          <span>X11 Window #0x3a0004</span>
+        </div>
+        <div class="mock-code"><span class="cm">// src-tauri/src/platform/linux_x11.rs</span>
+<span class="kw">pub fn</span> <span class="fn">focus_task_window</span>(target: &amp;TaskTarget) -&gt; Result&lt;FocusOutcome&gt; {
+    <span class="kw">let</span> win_id = <span class="fn">resolve_x11_window_by_pid_tree</span>(target.pid)
+        .or_else(|| <span class="fn">match_window_by_title</span>(&amp;target.workspace_name))?;
+    <span class="fn">send_net_active_window</span>(win_id)?;
+    Ok(FocusOutcome::Focused(win_id))
+}</div>
+      </div>
+
+      <div class="mock-win" id="winTerminal">
+        <div class="mock-win-head">
+          <div class="traffic">
+            <span style="background:#fb7185"></span>
+            <span style="background:#fbbf24"></span>
+            <span style="background:#34d399"></span>
+          </div>
+          <span>Terminal — codex CLI (~/projects/MoPet)</span>
+          <span>PID 48219 → X11 #0x4c0011</span>
+        </div>
+        <div class="mock-code"><span class="str">vincent@ubuntu</span>:<span class="fn">~/projects/MoPet</span>$ codex
+<span class="cm">› Reading HANDOFF.md (round/R001)...</span>
+<span class="cm">› Watching ~/.codex/sessions/2026-12-06/rollout-01.jsonl</span>
+<span class="kw">thinking</span> (46s) · context 42% · 84k / 200k tokens
+<span class="str">?</span> Allow command: <span class="fn">cargo check --manifest-path src-tauri/Cargo.toml</span> [Y/n]</div>
+      </div>
+    </div>
+
+    <div class="guide-pill">
+      <strong>交互试用：</strong><br />
+      · 左键 <strong>第 1 下</strong>：紧凑长条信息框（点击另一只桌宠会自动关掉上一个；点信息框跳窗，完成分身跳转后退场）<br />
+      · 左键 <strong>第 2 下</strong>：彩蛋互动台词 · <strong>第 3 下</strong>：关闭<br />
+      · <strong>右键任意桌宠</strong> 或点右上角托盘：打开总控制台
+    </div>
+
+    <div class="jump-toast" id="jumpToast"></div>
+    <div class="mopet-dock" id="mopetDock" data-edge="bottom-right" data-mirror="true"></div>
+
+    <div class="settings-backdrop" id="settingsBackdrop">
+      <div class="settings-window" role="dialog" aria-label="MoPet 总控制台与设置">
+        <div class="win-titlebar">
+          <div class="win-title">
+            <span class="brand-dot"></span>
+            <span>MoPet 总控制台</span>
+            <span class="win-badge">Phase 1 · Antigravity + Codex</span>
+          </div>
+          <button class="win-close" id="btnCloseSettings" title="关闭">×</button>
+        </div>
+        <div class="win-body">
+          <nav class="win-nav" id="settingsNav">
+            <button class="nav-item active" data-tab="agents">✦ 总控制台</button>
+            <button class="nav-item" data-tab="dock">◫ 外观与停靠</button>
+            <button class="nav-item" data-tab="behavior">♪ 交互与台词</button>
+            <button class="nav-item" data-tab="adapters">⌘ 终端与适配</button>
+          </nav>
+          <div class="win-content" id="settingsContent"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const AGENTS = {
+      antigravity: {
+        id: 'antigravity', name: 'Antigravity', petName: 'Gemini 猫娘', phase: '一期主力',
+        color: '#8b95ff', color2: '#c084fc', soft: 'rgba(139, 149, 255, 0.16)', border: 'rgba(154, 162, 255, 0.44)',
+        enabled: true, primarySkin: 'heterochromia',
+        skins: [
+          { id: 'heterochromia', label: '异瞳星语', dir: '../assets/Gemini/heterochromia', workFile: 'eat.webp' },
+          { id: 'maid', label: '星语女仆', dir: '../assets/Gemini/maid', workFile: 'eat.webp' },
+          { id: 'sleepwear', label: '星夜睡衣', dir: '../assets/Gemini/sleepwear', workFile: 'eat.webp' },
+          { id: 'swimsuit', label: '星海泳装', dir: '../assets/Gemini/swimsuit', workFile: 'eat.webp' },
+          { id: 'winter', label: '冬日星语', dir: '../assets/Gemini/winter', workFile: 'eat.webp' },
+        ],
+        quotes: [
+          '星光校准完毕~ 主人摸摸头，思考速度 +20% ✦',
+          '两个任务同步推进中，异瞳和女仆分身都在乖乖盯进度哦♪',
+          '好猫猫不乱吃 Token，主人放心写代码吧！',
+        ],
+      },
+      codex: {
+        id: 'codex', name: 'Codex', petName: 'GPT 小龙娘', phase: '一期主力',
+        color: '#c49bff', color2: '#a855f7', soft: 'rgba(196, 155, 255, 0.16)', border: 'rgba(196, 155, 255, 0.44)',
+        enabled: true, primarySkin: 'default',
+        skins: [{ id: 'default', label: '紫晶小龙', dir: '../assets/ChatGPT/default', workFile: 'work.webp' }],
+        quotes: [
+          '龙角信号满格！终端里的 Codex 正在呼呼吐代码呢~',
+          '哪怕只开终端 CLI，小龙娘也能稳稳盯住你的命令行哦♪',
+        ],
+      },
+      claude: {
+        id: 'claude', name: 'Claude Code', petName: 'Claude 太阳花娘', phase: '二期接入 · 可预览',
+        color: '#fb923c', color2: '#f59e0b', soft: 'rgba(251, 146, 60, 0.16)', border: 'rgba(251, 146, 60, 0.44)',
+        enabled: false, primarySkin: 'default',
+        skins: [{ id: 'default', label: '暖陶太阳花', dir: '../assets/Claude/default', workFile: 'work.webp' }],
+        quotes: ['红茶泡好啦，复杂重构交给我慢慢梳理~'],
+      },
+      deepseek: {
+        id: 'deepseek', name: 'DeepSeek', petName: 'DeepSeek 鲸鱼娘', phase: '二期接入 · 可预览',
+        color: '#38bdf8', color2: '#3b82f6', soft: 'rgba(56, 189, 248, 0.16)', border: 'rgba(56, 189, 248, 0.44)',
+        enabled: false, primarySkin: 'default',
+        skins: [{ id: 'default', label: '深海鲸鱼', dir: '../assets/DeepSeek/default', workFile: 'work.webp' }],
+        quotes: ['深海鲸鸣探测中… 性价比和深度思考我全都要♪'],
+      },
+    };
+
+    const settings = {
+      edge: 'bottom-right', petSize: 96, opacity: 100, theme: 'dark',
+      breathe: true, mirrorLeft: true, showTimer: true, autoHideSec: 8,
+      maxClones: 4, retireMode: 'on-jump', sound: true, activeTab: 'agents',
+    };
+
+    const now = Date.now();
+    let taskSeq = 10;
+    let tasks = [
+      {
+        id: 'ag-task-1', agentId: 'antigravity', skinId: 'heterochromia',
+        title: '重构 X11 窗口聚焦与终端进程树追踪', project: 'MoPet', source: 'Desktop',
+        state: 'work', startedAt: now - 78_000, finalDurationSec: null,
+        contextPct: 34, isClone: false,
+      },
+      {
+        id: 'ag-task-2', agentId: 'antigravity', skinId: 'maid',
+        title: '设计 MoPet 星幕磨砂 UI 与四边停靠原型', project: 'MoPet', source: 'Desktop',
+        state: 'grin', startedAt: now - 125_000, finalDurationSec: 125,
+        contextPct: 21, isClone: true,
+      },
+      {
+        id: 'codex-task-1', agentId: 'codex', skinId: 'default',
+        title: 'codex exec · 编写 ~/.codex/sessions 监听器', project: '~/projects/MoPet', source: 'CLI 终端',
+        state: 'wait', startedAt: now - 46_000, finalDurationSec: 46,
+        contextPct: 42, isClone: false,
+      },
+    ];
+
+    // Single-active-popover state
+    const popState = { 'ag-task-2': 1 };
+    const quoteCursor = {};
+    const autoCloseTimers = {};
+    const hoverPaused = {};
+
+    function formatDuration(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    }
+    function getTaskDurationSec(t) {
+      return t.state === 'work' ? Math.floor((Date.now() - t.startedAt) / 1000) : (t.finalDurationSec ?? 0);
+    }
+    function getSpriteUrl(agentId, skinId, frame) {
+      const agent = AGENTS[agentId];
+      const skin = agent.skins.find(s => s.id === skinId) || agent.skins[0];
+      return `${skin.dir}/${frame === 'work' ? skin.workFile : frame + '.webp'}`;
+    }
+    function pickUnusedSkin(agentId) {
+      const agent = AGENTS[agentId];
+      const used = new Set(tasks.filter(t => t.agentId === agentId).map(t => t.skinId));
+      const ordered = [agent.skins.find(s => s.id === agent.primarySkin), ...agent.skins.filter(s => s.id !== agent.primarySkin)].filter(Boolean);
+      return (ordered.find(s => !used.has(s.id)) || ordered[0]).id;
+    }
+
+    function clearAutoClose(id) {
+      if (autoCloseTimers[id]) { clearTimeout(autoCloseTimers[id]); delete autoCloseTimers[id]; }
+    }
+    function closeAllPopoversExcept(keepId) {
+      for (const id of Object.keys(popState)) {
+        if (id !== keepId && popState[id]) {
+          popState[id] = 0;
+          clearAutoClose(id);
+        }
+      }
+    }
+    function scheduleAutoClose(id) {
+      clearAutoClose(id);
+      if (settings.autoHideSec <= 0 || hoverPaused[id]) return;
+      autoCloseTimers[id] = setTimeout(() => {
+        if (popState[id]) { popState[id] = 0; renderDock(); }
+      }, settings.autoHideSec * 1000);
+    }
+
+    function getVisibleSlots() {
+      const result = [];
+      for (const agent of Object.values(AGENTS)) {
+        if (!agent.enabled) continue;
+        const agentTasks = tasks.filter(t => t.agentId === agent.id);
+        if (agentTasks.length === 0) {
+          result.push({
+            id: `idle-${agent.id}`, agentId: agent.id, skinId: agent.primarySkin,
+            title: '静默待机中', project: agent.name,
+            source: agent.id === 'codex' ? 'Desktop / CLI' : 'Desktop',
+            state: 'idle', startedAt: Date.now(), finalDurationSec: 0,
+            contextPct: null, isClone: false, cloneIdx: null,
+          });
+        } else {
+          const capped = agentTasks.slice(0, settings.maxClones);
+          const skinCounts = {};
+          capped.forEach(t => { skinCounts[t.skinId] = (skinCounts[t.skinId] || 0) + 1; });
+          const seenSkin = {};
+          capped.forEach((t, idx) => {
+            seenSkin[t.skinId] = (seenSkin[t.skinId] || 0) + 1;
+            result.push({
+              ...t,
+              cloneIdx: skinCounts[t.skinId] > 1 ? seenSkin[t.skinId] : null,
+              overflowCount: idx === capped.length - 1 && agentTasks.length > settings.maxClones ? agentTasks.length - settings.maxClones : 0,
+            });
+          });
+        }
+      }
+      return result;
+    }
+
+    function spawnParticles(slotEl, color) {
+      const glyphs = ['✦', '♥', '♪', '✧'];
+      for (let i = 0; i < 4; i++) {
+        const el = document.createElement('span');
+        el.className = 'particle';
+        el.textContent = glyphs[i % glyphs.length];
+        el.style.color = color;
+        el.style.setProperty('--tx', `${(Math.random() - 0.5) * 60}px`);
+        el.style.setProperty('--ty', `${-24 - Math.random() * 26}px`);
+        slotEl.appendChild(el);
+        setTimeout(() => el.remove(), 800);
+      }
+    }
+
+    function showJumpToast(text, targetWinId) {
+      const toast = document.getElementById('jumpToast');
+      toast.innerHTML = `<span class="brand-dot"></span><span>${text}</span>`;
+      toast.classList.add('show');
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => toast.classList.remove('show'), 2500);
+      const win = document.getElementById(targetWinId);
+      if (win) { win.classList.add('focused-flash'); setTimeout(() => win.classList.remove('focused-flash'), 1200); }
+    }
+
+    function handleCardJump(slot, slotEl) {
+      const agent = AGENTS[slot.agentId];
+      const targetWin = slot.source.includes('CLI') ? 'winTerminal' : 'winAntigravity';
+      const isFinishedClone = slot.state === 'grin' && tasks.filter(t => t.agentId === slot.agentId).length > 1;
+      popState[slot.id] = 0;
+      clearAutoClose(slot.id);
+
+      if (isFinishedClone) {
+        showJumpToast(`已跳转至 ${agent.name} · 「${slot.title}」 — 完成分身退场`, targetWin);
+        slotEl.classList.add('retiring');
+        setTimeout(() => {
+          tasks = tasks.filter(t => t.id !== slot.id);
+          renderDock();
+          if (document.getElementById('settingsBackdrop').classList.contains('open')) renderSettings();
+        }, 250);
+      } else {
+        showJumpToast(`已聚焦 ${agent.name} (${slot.source}) · 「${slot.title}」`, targetWin);
+        if (slot.state === 'grin') {
+          const target = tasks.find(t => t.id === slot.id);
+          if (target) target.state = 'idle';
+        }
+        renderDock();
+      }
+    }
+
+    function renderDock() {
+      const dock = document.getElementById('mopetDock');
+      dock.dataset.edge = settings.edge;
+      dock.dataset.mirror = String(settings.mirrorLeft);
+      dock.style.setProperty('--mp-pet-size', `${settings.petSize}px`);
+      dock.style.opacity = String(settings.opacity / 100);
+
+      const slots = getVisibleSlots();
+      dock.innerHTML = '';
+
+      for (const slot of slots) {
+        const agent = AGENTS[slot.agentId];
+        const stage = popState[slot.id] || 0;
+        const slotEl = document.createElement('div');
+        slotEl.className = 'pet-slot';
+        slotEl.dataset.state = slot.state;
+        slotEl.style.setProperty('--agent-color', agent.color);
+        slotEl.style.setProperty('--agent-color-2', agent.color2);
+        slotEl.style.setProperty('--agent-soft', agent.soft);
+        slotEl.style.setProperty('--agent-border', agent.border);
+
+        const animClass =
+          slot.state === 'work' ? 'anim-work' :
+          slot.state === 'wait' ? 'anim-wait' :
+          slot.state === 'grin' ? 'anim-grin' :
+          (settings.breathe ? 'anim-breathe' : '');
+        const frame = slot.state === 'idle' ? 'idle' : slot.state;
+
+        slotEl.innerHTML = `
+          <div class="pet-aura"></div>
+          ${slot.cloneIdx ? `<div class="clone-badge">#${slot.cloneIdx}</div>` : ''}
+          ${slot.overflowCount ? `<div class="clone-badge" style="left:auto;right:4px;">+${slot.overflowCount}</div>` : ''}
+          <div class="pet-sprite-wrap ${animClass}">
+            <img class="pet-img" src="${getSpriteUrl(slot.agentId, slot.skinId, frame)}" alt="${agent.petName}" draggable="false" />
+          </div>
+        `;
+
+        if (stage === 1 || stage === 2) {
+          const pop = document.createElement('div');
+          pop.className = 'pet-popover';
+
+          if (stage === 1) {
+            const stateText =
+              slot.state === 'work' ? '思考中' :
+              slot.state === 'wait' ? '待确认' :
+              slot.state === 'grin' ? '已完成' : '待机';
+            const timerLabel =
+              slot.state === 'work' ? formatDuration(getTaskDurationSec(slot)) :
+              slot.state === 'wait' ? formatDuration(getTaskDurationSec(slot)) :
+              slot.state === 'grin' ? `耗时 ${formatDuration(getTaskDurationSec(slot))}` : null;
+
+            const bars = [];
+            if (slot.contextPct != null) {
+              const cls = slot.contextPct >= 90 ? 'high' : slot.contextPct >= 75 ? 'warn' : '';
+              bars.push(`
+                <div class="hbar-row">
+                  <span class="hbar-label">上下文</span>
+                  <div class="hbar-track"><div class="hbar-fill ${cls}" style="width:${slot.contextPct}%"></div></div>
+                  <span class="hbar-val">${slot.contextPct}%</span>
+                </div>`);
+            }
+
+            pop.innerHTML = `
+              <div class="info-card" data-state="${slot.state}">
+                <div class="card-header">
+                  <div class="agent-identity">
+                    <span class="agent-dot"></span>
+                    <span class="agent-label">${agent.name}</span>
+                    <span class="source-tag">${slot.source}</span>
+                  </div>
+                  <div class="header-right">
+                    <span class="state-tag ${slot.state}">${stateText}</span>
+                    <button class="card-dismiss" title="关闭">×</button>
+                  </div>
+                </div>
+                <div class="task-title">${slot.title}</div>
+                <div class="task-meta-row">
+                  <span class="project-pill">◈ ${slot.project}</span>
+                  ${settings.showTimer && timerLabel ? `<span class="think-timer">⏱ <span data-live-timer="${slot.id}">${timerLabel}</span></span>` : ''}
+                </div>
+                ${bars.length ? `<div class="metrics-strips">${bars.join('')}</div>` : ''}
+                <div class="auto-close-line"></div>
+              </div>
+            `;
+
+            const cardEl = pop.querySelector('.info-card');
+            cardEl.addEventListener('click', (e) => {
+              e.stopPropagation();
+              if (e.target.closest('.card-dismiss')) {
+                popState[slot.id] = 0; clearAutoClose(slot.id); renderDock(); return;
+              }
+              handleCardJump(slot, slotEl);
+            });
+            cardEl.addEventListener('mouseenter', () => { hoverPaused[slot.id] = true; clearAutoClose(slot.id); });
+            cardEl.addEventListener('mouseleave', () => { hoverPaused[slot.id] = false; scheduleAutoClose(slot.id); });
+          } else {
+            const quote = agent.quotes[(quoteCursor[slot.id] || 0) % agent.quotes.length];
+            pop.innerHTML = `
+              <div class="easter-bubble">
+                <div class="easter-head"><span>✦ ${agent.petName}</span><span style="opacity:.6">♪</span></div>
+                <div class="easter-text">${quote}</div>
+                <div class="easter-tail"></div>
+              </div>
+            `;
+            pop.querySelector('.easter-bubble').addEventListener('click', (e) => e.stopPropagation());
+          }
+          slotEl.appendChild(pop);
+        }
+
+        // Left-click 1 → 2 → 3 cycle + Single-active-popover exclusivity
+        const spriteWrap = slotEl.querySelector('.pet-sprite-wrap');
+        spriteWrap.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (dock._justDragged) return;
+
+          const img = spriteWrap.querySelector('.pet-img');
+          img.src = getSpriteUrl(slot.agentId, slot.skinId, 'xd');
+          spriteWrap.classList.add('poking');
+          spawnParticles(slotEl, agent.color);
+
+          // Immediately close any other pet's popover
+          closeAllPopoversExcept(slot.id);
+
+          const next = ((popState[slot.id] || 0) + 1) % 3;
+          popState[slot.id] = next;
+          if (next === 2) quoteCursor[slot.id] = ((quoteCursor[slot.id] || 0) + 1) % agent.quotes.length;
+          if (next > 0) scheduleAutoClose(slot.id);
+          else clearAutoClose(slot.id);
+
+          setTimeout(() => renderDock(), 160);
+        });
+
+        slotEl.addEventListener('contextmenu', (e) => {
+          e.preventDefault(); e.stopPropagation(); openSettings();
+        });
+
+        dock.appendChild(slotEl);
+      }
+    }
+
+    // Live 1s thinking timer tick inside open info card
+    setInterval(() => {
+      document.querySelectorAll('[data-live-timer]').forEach(el => {
+        const t = tasks.find(x => x.id === el.getAttribute('data-live-timer'));
+        if (t && t.state === 'work') el.textContent = formatDuration(getTaskDurationSec(t));
+      });
+    }, 1000);
+
+    // Drag to Snap to Any of the 4 Screen Edges
+    (function setupDragSnap() {
+      const dock = document.getElementById('mopetDock');
+      let startX = 0, startY = 0, dragging = false;
+      dock.addEventListener('mousedown', (e) => {
+        if (e.button !== 0 || e.target.closest('.pet-popover')) return;
+        startX = e.clientX; startY = e.clientY; dragging = false; dock._justDragged = false;
+        const onMove = (ev) => {
+          if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 6) {
+            dragging = true; dock._justDragged = true; dock.classList.add('dragging');
+          }
+          if (dragging) {
+            const dTop = ev.clientY - 40, dBottom = window.innerHeight - ev.clientY, dLeft = ev.clientX, dRight = window.innerWidth - ev.clientX;
+            const min = Math.min(dTop, dBottom, dLeft, dRight);
+            settings.edge = min === dBottom ? (ev.clientX > window.innerWidth * 0.6 ? 'bottom-right' : 'bottom') : min === dRight ? 'right' : min === dLeft ? 'left' : 'top';
+            syncEdgeButtons();
+            dock.dataset.edge = settings.edge;
+          }
+        };
+        const onUp = () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          dock.classList.remove('dragging');
+          if (dragging) setTimeout(() => { dock._justDragged = false; }, 60);
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      });
+    })();
+
+    function openSettings() { document.getElementById('settingsBackdrop').classList.add('open'); renderSettings(); }
+    function closeSettings() { document.getElementById('settingsBackdrop').classList.remove('open'); }
+
+    function renderSettings() {
+      const root = document.getElementById('settingsContent');
+      document.querySelectorAll('#settingsNav .nav-item').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === settings.activeTab));
+
+      if (settings.activeTab === 'agents') {
+        root.innerHTML = `
+          <div class="section-title">多 Agent 开关与多皮肤分身池</div>
+          ${Object.values(AGENTS).map(a => {
+            const activeCount = tasks.filter(t => t.agentId === a.id).length;
+            return `
+              <div class="panel-card">
+                <div class="agent-card-top">
+                  <div class="agent-card-info">
+                    <div class="agent-thumb"><img src="${getSpriteUrl(a.id, a.primarySkin, 'idle')}" alt="${a.petName}" /></div>
+                    <div>
+                      <div class="agent-name"><span>${a.name}</span><span class="phase-pill">${a.phase}</span></div>
+                      <div class="agent-desc">${a.petName} · ${activeCount > 0 ? `${activeCount} 个活跃任务` : '待机就绪'}</div>
+                    </div>
+                  </div>
+                  <div class="switch ${a.enabled ? 'on' : ''}" data-toggle-agent="${a.id}"></div>
+                </div>
+                <div class="skin-strip">
+                  ${a.skins.map(s => `
+                    <button class="skin-chip ${a.primarySkin === s.id ? 'active' : ''}" data-pick-skin="${a.id}:${s.id}">
+                      <img src="${s.dir}/idle.webp" alt="${s.label}" /><span>${s.label}</span>
+                    </button>`).join('')}
+                  <button class="skin-chip" style="border-style:dashed;opacity:.8" onclick="alert('正式版将打开文件夹选择器，热加载 ~/.config/mopet/skins/ 本地皮肤包')">+ 导入皮肤</button>
+                </div>
+              </div>`;
+          }).join('')}
+          <div class="panel-card">
+            <div class="setting-row">
+              <div><div class="setting-label">完成态分身退场时机</div><div class="setting-hint">多任务刷出的分身完成后保持显示，直到你点进对应对话</div></div>
+              <div class="seg-group">
+                <button class="seg-btn ${settings.retireMode === 'on-jump' ? 'active' : ''}" data-retire="on-jump">跳转后关闭</button>
+                <button class="seg-btn ${settings.retireMode === 'timeout' ? 'active' : ''}" data-retire="timeout">3 分钟自动收起</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">单 Agent 最大同屏分身数</div><div class="setting-hint">超出数量自动折叠为 +N 角标</div></div>
+              <div class="range-wrap">
+                <input type="range" min="1" max="6" value="${settings.maxClones}" id="rngClones" />
+                <span class="mono-val">${settings.maxClones} 只</span>
+              </div>
+            </div>
+          </div>`;
+        root.querySelectorAll('[data-toggle-agent]').forEach(el => el.onclick = () => { AGENTS[el.dataset.toggleAgent].enabled = !AGENTS[el.dataset.toggleAgent].enabled; renderSettings(); renderDock(); });
+        root.querySelectorAll('[data-pick-skin]').forEach(el => el.onclick = () => {
+          const [aid, sid] = el.dataset.pickSkin.split(':');
+          AGENTS[aid].primarySkin = sid;
+          const first = tasks.find(t => t.agentId === aid && !t.isClone);
+          if (first) first.skinId = sid;
+          renderSettings(); renderDock();
+        });
+        root.querySelectorAll('[data-retire]').forEach(el => el.onclick = () => { settings.retireMode = el.dataset.retire; renderSettings(); });
+        root.querySelector('#rngClones').oninput = (e) => { settings.maxClones = Number(e.target.value); renderSettings(); renderDock(); };
+      } else if (settings.activeTab === 'dock') {
+        root.innerHTML = `
+          <div class="section-title">四边自由吸附（也支持直接拖动桌宠）</div>
+          <div class="panel-card">
+            <div class="edge-monitor">
+              <span style="font-size:11.5px;color:var(--mp-text-muted)">点击任意边缘立即切换停靠方向</span>
+              <button class="edge-btn pos-top ${settings.edge === 'top' ? 'active' : ''}" data-set-edge="top">上边缘 · 横排</button>
+              <button class="edge-btn pos-bottom ${settings.edge === 'bottom' ? 'active' : ''}" data-set-edge="bottom">下居中 · 横排</button>
+              <button class="edge-btn pos-br ${settings.edge === 'bottom-right' ? 'active' : ''}" data-set-edge="bottom-right">右下角 · 默认</button>
+              <button class="edge-btn pos-left ${settings.edge === 'left' ? 'active' : ''}" data-set-edge="left">左边缘 · 竖排</button>
+              <button class="edge-btn pos-right ${settings.edge === 'right' ? 'active' : ''}" data-set-edge="right">右边缘 · 竖排</button>
+            </div>
+          </div>
+          <div class="panel-card">
+            <div class="setting-row">
+              <div><div class="setting-label">桌宠尺寸</div></div>
+              <div class="range-wrap"><input type="range" min="68" max="132" value="${settings.petSize}" id="rngSize" /><span class="mono-val">${settings.petSize}px</span></div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">整体不透明度</div></div>
+              <div class="range-wrap"><input type="range" min="45" max="100" value="${settings.opacity}" id="rngOpacity" /><span class="mono-val">${settings.opacity}%</span></div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">界面主题</div></div>
+              <div class="seg-group">
+                <button class="seg-btn ${settings.theme === 'dark' ? 'active' : ''}" data-set-theme="dark">深色星幕</button>
+                <button class="seg-btn ${settings.theme === 'light' ? 'active' : ''}" data-set-theme="light">浅色云瓷</button>
+              </div>
+            </div>
+            <div class="setting-row"><div><div class="setting-label">待机呼吸微动</div></div><div class="switch ${settings.breathe ? 'on' : ''}" id="swBreathe"></div></div>
+            <div class="setting-row"><div><div class="setting-label">吸附左边缘时自动镜像朝向内侧</div></div><div class="switch ${settings.mirrorLeft ? 'on' : ''}" id="swMirror"></div></div>
+          </div>`;
+        root.querySelectorAll('[data-set-edge]').forEach(btn => btn.onclick = () => { settings.edge = btn.dataset.setEdge; syncEdgeButtons(); renderSettings(); renderDock(); });
+        root.querySelector('#rngSize').oninput = (e) => { settings.petSize = Number(e.target.value); e.target.nextElementSibling.textContent = `${settings.petSize}px`; renderDock(); };
+        root.querySelector('#rngOpacity').oninput = (e) => { settings.opacity = Number(e.target.value); e.target.nextElementSibling.textContent = `${settings.opacity}%`; renderDock(); };
+        root.querySelectorAll('[data-set-theme]').forEach(btn => btn.onclick = () => { setTheme(btn.dataset.setTheme); renderSettings(); });
+        root.querySelector('#swBreathe').onclick = () => { settings.breathe = !settings.breathe; renderSettings(); renderDock(); };
+        root.querySelector('#swMirror').onclick = () => { settings.mirrorLeft = !settings.mirrorLeft; renderSettings(); renderDock(); };
+      } else if (settings.activeTab === 'behavior') {
+        root.innerHTML = `
+          <div class="section-title">交互与思考计时</div>
+          <div class="panel-card">
+            <div class="setting-row">
+              <div><div class="setting-label">信息框显示当前任务思考时长</div><div class="setting-hint">思考中实时走表，完成后定格本轮总耗时</div></div>
+              <div class="switch ${settings.showTimer ? 'on' : ''}" id="swTimer"></div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">信息框自动收起倒计时</div><div class="setting-hint">鼠标悬停在卡片上暂停倒计时；切换点击其他桌宠立即关闭</div></div>
+              <div class="seg-group">
+                ${[5, 8, 15, 0].map(s => `<button class="seg-btn ${settings.autoHideSec === s ? 'active' : ''}" data-hide="${s}">${s === 0 ? '手动' : s + 's'}</button>`).join('')}
+              </div>
+            </div>
+            <div class="setting-row"><div><div class="setting-label">完成 / 待确认轻提示音</div></div><div class="switch ${settings.sound ? 'on' : ''}" id="swSound"></div></div>
+          </div>
+          <div class="section-title">Antigravity 彩蛋台词（点击第 2 下轮播）</div>
+          <div class="panel-card">
+            <div class="quote-list">
+              ${AGENTS.antigravity.quotes.map((q, i) => `<div class="quote-item"><span>${q}</span><button class="card-dismiss" data-del-quote="${i}">×</button></div>`).join('')}
+            </div>
+            <div class="quote-input-row">
+              <input class="quote-input" id="newQuoteInput" placeholder="输入新的彩蛋互动台词..." />
+              <button class="sim-btn active" id="btnAddQuote">添加</button>
+            </div>
+          </div>`;
+        root.querySelector('#swTimer').onclick = () => { settings.showTimer = !settings.showTimer; renderSettings(); renderDock(); };
+        root.querySelector('#swSound').onclick = () => { settings.sound = !settings.sound; renderSettings(); };
+        root.querySelectorAll('[data-hide]').forEach(btn => btn.onclick = () => { settings.autoHideSec = Number(btn.dataset.hide); renderSettings(); });
+        root.querySelectorAll('[data-del-quote]').forEach(btn => btn.onclick = () => { if (AGENTS.antigravity.quotes.length > 1) { AGENTS.antigravity.quotes.splice(Number(btn.dataset.delQuote), 1); renderSettings(); } });
+        root.querySelector('#btnAddQuote').onclick = () => { const inp = root.querySelector('#newQuoteInput'); if (inp.value.trim()) { AGENTS.antigravity.quotes.push(inp.value.trim()); renderSettings(); } };
+      } else {
+        root.innerHTML = `
+          <div class="section-title">Linux X11 & 终端 CLI 适配状态</div>
+          <div class="panel-card">
+            <div class="setting-row">
+              <div><div class="setting-label">Antigravity 本地状态适配器</div><div class="setting-hint">只读监听顶层会话、思考时长与上下文占比</div></div>
+              <span class="cli-pill">● 已就绪</span>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">Codex Desktop & 终端 CLI 适配器</div><div class="setting-hint">监听 ~/.codex/sessions/ + PID 进程树定位终端窗口（GNOME Terminal / Kitty / Alacritty / tmux）</div></div>
+              <span class="cli-pill">● 已就绪</span>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">本地事件接收口（通用扩展）</div><div class="setting-hint">POST http://127.0.0.1:47821/event</div></div>
+              <span class="phase-pill">Localhost Only</span>
+            </div>
+          </div>`;
+      }
+    }
+
+    function setTheme(theme) {
+      settings.theme = theme;
+      document.documentElement.dataset.theme = theme;
+      document.getElementById('btnTheme').textContent = theme === 'dark' ? '☀ 浅色' : '☾ 深色';
+    }
+    function syncEdgeButtons() {
+      document.querySelectorAll('[data-edge-btn]').forEach(b => b.classList.toggle('active', b.dataset.edgeBtn === settings.edge));
+    }
+
+    document.getElementById('btnSpawnAG').onclick = () => {
+      AGENTS.antigravity.enabled = true;
+      const id = `ag-task-${++taskSeq}`;
+      const samples = ['实现多皮肤任务绑定与退场动效', '排查 Wayland 窗口激活降级日志', '优化 5 帧状态机待机零占用模式'];
+      tasks.push({
+        id, agentId: 'antigravity', skinId: pickUnusedSkin('antigravity'),
+        title: samples[taskSeq % samples.length], project: 'MoPet', source: 'Desktop',
+        state: 'work', startedAt: Date.now(), finalDurationSec: null,
+        contextPct: 18 + (taskSeq * 7) % 45, isClone: true,
+      });
+      closeAllPopoversExcept(id);
+      popState[id] = 1; scheduleAutoClose(id); renderDock();
+    };
+
+    document.getElementById('btnSpawnCodex').onclick = () => {
+      AGENTS.codex.enabled = true;
+      const id = `codex-task-${++taskSeq}`;
+      tasks.push({
+        id, agentId: 'codex', skinId: pickUnusedSkin('codex'),
+        title: `codex --full-auto · 单元测试 #${taskSeq}`, project: '~/projects/MoPet', source: 'CLI 终端',
+        state: 'work', startedAt: Date.now(), finalDurationSec: null,
+        contextPct: 27 + (taskSeq * 9) % 50, isClone: true,
+      });
+      closeAllPopoversExcept(id);
+      popState[id] = 1; scheduleAutoClose(id); renderDock();
+    };
+
+    document.getElementById('btnCycleState').onclick = () => {
+      const target = tasks[0]; if (!target) return;
+      const order = ['work', 'wait', 'grin'];
+      const next = order[(order.indexOf(target.state) + 1) % order.length];
+      if (next !== 'work' && target.state === 'work') target.finalDurationSec = getTaskDurationSec(target);
+      else if (next === 'work') target.startedAt = Date.now() - 12_000;
+      target.state = next;
+      closeAllPopoversExcept(target.id);
+      popState[target.id] = 1; scheduleAutoClose(target.id); renderDock();
+    };
+
+    document.querySelectorAll('[data-edge-btn]').forEach(btn => btn.onclick = () => { settings.edge = btn.dataset.edgeBtn; syncEdgeButtons(); renderDock(); });
+    document.getElementById('btnTheme').onclick = () => setTheme(settings.theme === 'dark' ? 'light' : 'dark');
+    document.getElementById('btnTray').onclick = openSettings;
+    document.getElementById('btnCloseSettings').onclick = closeSettings;
+    document.getElementById('settingsBackdrop').onclick = (e) => { if (e.target.id === 'settingsBackdrop') closeSettings(); };
+    document.querySelectorAll('#settingsNav .nav-item').forEach(btn => btn.onclick = () => { settings.activeTab = btn.dataset.tab; renderSettings(); });
+
+    renderDock();
+  </script>
+</body>
+</html>

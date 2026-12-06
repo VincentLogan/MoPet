@@ -1,0 +1,5 @@
+{
+  "identifier": "desktop",
+  "windows": ["overlay", "console"],
+  "permissions": ["core:default", "core:window:allow-start-dragging", "core:window:allow-hide"]
+}

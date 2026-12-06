@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MoPet 总控制台</title>
+  </head>
+  <body>
+    <main class="settings-window" aria-labelledby="window-title">
+      <header class="win-titlebar">
+        <h1 id="window-title" class="win-title">
+          <span class="brand-dot" aria-hidden="true"></span>
+          MoPet 总控制台
+        </h1>
+        <button class="win-close" id="close-settings" type="button" aria-label="关闭">×</button>
+      </header>
+      <div class="win-body">
+        <nav class="win-nav" aria-label="设置">
+          <button class="nav-item" type="button" data-tab="agents" aria-current="page"><span aria-hidden="true">✦</span>总控制台</button>
+          <button class="nav-item" type="button" data-tab="dock"><span aria-hidden="true">◫</span>外观与停靠</button>
+          <button class="nav-item" type="button" data-tab="behavior"><span aria-hidden="true">♪</span>交互与台词</button>
+          <button class="nav-item" type="button" data-tab="adapters"><span aria-hidden="true">⌘</span>终端与适配</button>
+        </nav>
+        <section class="win-content" id="settings-content" aria-label="总控制台">
+          <p class="setting-hint">正在读取设置…</p>
+        </section>
+      </div>
+      <p class="settings-status" id="settings-status" role="status" hidden></p>
+    </main>
+    <script type="module" src="/src/console.ts"></script>
+  </body>
+</html>

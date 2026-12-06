@@ -1,0 +1,263 @@
+/* ==========================================================================
+   MoPet Design Tokens & Motion System — "Starlight Acrylic" (星幕磨砂)
+   Designed by Gemini for MoPet (Antigravity / Codex / Claude / DeepSeek)
+   Directly reusable in Tauri v2 frontend (src/styles/tokens.css)
+   ========================================================================== */
+
+:root,
+[data-theme="dark"] {
+  /* Core Surfaces */
+  --mp-surface-glass: rgba(18, 20, 32, 0.84);
+  --mp-surface-glass-strong: rgba(15, 17, 28, 0.92);
+  --mp-surface-panel: rgba(22, 25, 40, 0.90);
+  --mp-surface-elevated: rgba(34, 38, 58, 0.72);
+  --mp-surface-hover: rgba(255, 255, 255, 0.065);
+  --mp-surface-pill: rgba(255, 255, 255, 0.08);
+  --mp-surface-track: rgba(255, 255, 255, 0.09);
+
+  /* Borders & Hairline Highlights */
+  --mp-border: rgba(255, 255, 255, 0.11);
+  --mp-border-strong: rgba(255, 255, 255, 0.18);
+  --mp-highlight-top: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  /* Typography */
+  --mp-text-primary: #f4f6ff;
+  --mp-text-secondary: rgba(217, 224, 248, 0.74);
+  --mp-text-muted: rgba(178, 188, 222, 0.54);
+
+  /* Elevation */
+  --mp-shadow-card:
+    0 14px 36px rgba(6, 8, 20, 0.48),
+    0 3px 10px rgba(6, 8, 20, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.13);
+  --mp-shadow-window:
+    0 28px 72px rgba(4, 6, 16, 0.62),
+    0 6px 20px rgba(4, 6, 16, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --mp-shadow-pet: drop-shadow(0 8px 16px rgba(8, 10, 24, 0.38));
+
+  /* Blur */
+  --mp-blur-card: blur(22px) saturate(165%);
+  --mp-blur-window: blur(28px) saturate(175%);
+}
+
+[data-theme="light"] {
+  --mp-surface-glass: rgba(252, 252, 255, 0.88);
+  --mp-surface-glass-strong: rgba(255, 255, 255, 0.94);
+  --mp-surface-panel: rgba(248, 249, 254, 0.92);
+  --mp-surface-elevated: rgba(238, 241, 252, 0.82);
+  --mp-surface-hover: rgba(34, 40, 74, 0.055);
+  --mp-surface-pill: rgba(34, 40, 74, 0.065);
+  --mp-surface-track: rgba(34, 40, 74, 0.09);
+
+  --mp-border: rgba(32, 38, 68, 0.10);
+  --mp-border-strong: rgba(32, 38, 68, 0.18);
+  --mp-highlight-top: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+
+  --mp-text-primary: #1a1e33;
+  --mp-text-secondary: rgba(34, 40, 68, 0.72);
+  --mp-text-muted: rgba(54, 62, 96, 0.52);
+
+  --mp-shadow-card:
+    0 14px 34px rgba(32, 38, 72, 0.14),
+    0 2px 8px rgba(32, 38, 72, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --mp-shadow-window:
+    0 28px 68px rgba(24, 30, 64, 0.18),
+    0 6px 18px rgba(24, 30, 64, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --mp-shadow-pet: drop-shadow(0 8px 14px rgba(32, 38, 72, 0.22));
+}
+
+:root {
+  /* Per-Agent Accents (Harmonized with actual chibi artwork in assets/) */
+  /* Antigravity / Gemini: Starlight Periwinkle & Heterochromia Violet */
+  --mp-agent-antigravity: #8b95ff;
+  --mp-agent-antigravity-2: #c084fc;
+  --mp-agent-antigravity-soft: rgba(139, 149, 255, 0.16);
+  --mp-agent-antigravity-border: rgba(154, 162, 255, 0.38);
+
+  /* Codex / ChatGPT: Moonlit Lilac-Crystal Dragon */
+  --mp-agent-codex: #c49bff;
+  --mp-agent-codex-2: #a855f7;
+  --mp-agent-codex-soft: rgba(196, 155, 255, 0.16);
+  --mp-agent-codex-border: rgba(196, 155, 255, 0.38);
+
+  /* Claude Code / Claude: Sunlit Amber-Terracotta */
+  --mp-agent-claude: #fb923c;
+  --mp-agent-claude-2: #f59e0b;
+  --mp-agent-claude-soft: rgba(251, 146, 60, 0.16);
+  --mp-agent-claude-border: rgba(251, 146, 60, 0.38);
+
+  /* DeepSeek: Ocean Whale Sapphire */
+  --mp-agent-deepseek: #38bdf8;
+  --mp-agent-deepseek-2: #3b82f6;
+  --mp-agent-deepseek-soft: rgba(56, 189, 248, 0.16);
+  --mp-agent-deepseek-border: rgba(56, 189, 248, 0.38);
+
+  /* Semantic States */
+  --mp-state-idle: #94a3b8;
+  --mp-state-work: #818cf8;
+  --mp-state-wait: #f59e0b;
+  --mp-state-wait-soft: rgba(245, 158, 11, 0.18);
+  --mp-state-wait-border: rgba(245, 158, 11, 0.48);
+  --mp-state-grin: #34d399;
+  --mp-state-grin-soft: rgba(52, 211, 153, 0.17);
+  --mp-state-grin-border: rgba(52, 211, 153, 0.46);
+  --mp-state-danger: #fb7185;
+
+  /* Geometry & Radii */
+  --mp-radius-card: 13px;
+  --mp-radius-bubble: 15px;
+  --mp-radius-window: 20px;
+  --mp-radius-pill: 999px;
+  --mp-pet-size: 96px;
+  --mp-pet-gap: 6px;
+  --mp-card-width: 220px;
+
+  /* Typography */
+  --mp-font-sans: "Inter", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --mp-font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, monospace;
+
+  /* Easing Curves */
+  --mp-ease-spring: cubic-bezier(0.22, 1.32, 0.36, 1);
+  --mp-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --mp-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ==========================================================================
+   Pet Motion Keyframes (GPU-composited transform & opacity only)
+   ========================================================================== */
+
+@keyframes mp-breathe {
+  0%, 100% {
+    transform: translateY(0) scale(1, 1);
+  }
+  50% {
+    transform: translateY(-1.5px) scale(1.012, 1.022);
+  }
+}
+
+@keyframes mp-work-bob {
+  0%, 100% {
+    transform: translateY(0) scale(1, 1);
+  }
+  35% {
+    transform: translateY(-4px) scale(0.985, 1.025);
+  }
+  65% {
+    transform: translateY(0.5px) scale(1.025, 0.975);
+  }
+}
+
+@keyframes mp-wait-hop {
+  0%, 72%, 100% {
+    transform: translateY(0) scale(1, 1);
+  }
+  78% {
+    transform: translateY(-9px) scale(0.96, 1.05);
+  }
+  84% {
+    transform: translateY(1px) scale(1.05, 0.94);
+  }
+  90% {
+    transform: translateY(-5px) scale(0.98, 1.03);
+  }
+  96% {
+    transform: translateY(0) scale(1.02, 0.98);
+  }
+}
+
+@keyframes mp-grin-cheer {
+  0% {
+    transform: translateY(0) scale(1, 1);
+  }
+  28% {
+    transform: translateY(-10px) scale(0.96, 1.06);
+  }
+  56% {
+    transform: translateY(1px) scale(1.05, 0.94);
+  }
+  80% {
+    transform: translateY(-3px) scale(0.99, 1.02);
+  }
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+}
+
+@keyframes mp-poke-squish {
+  0% {
+    transform: scale(1, 1);
+  }
+  24% {
+    transform: scale(1.09, 0.87) translateY(3px);
+  }
+  58% {
+    transform: scale(0.96, 1.05) translateY(-4px);
+  }
+  82% {
+    transform: scale(1.02, 0.98) translateY(0.5px);
+  }
+  100% {
+    transform: scale(1, 1);
+  }
+}
+
+@keyframes mp-clone-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(22px) scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mp-clone-exit {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(20px) scale(0.84);
+  }
+}
+
+@keyframes mp-card-in {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mp-particle-float {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.55) rotate(-10deg);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--tx, 10px), var(--ty, -38px)) scale(1.15) rotate(14deg);
+  }
+}
+
+@keyframes mp-pulse-dot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}

@@ -1,0 +1,426 @@
+/* Pet and popup styles adapted from design/mopet-ui-preview.html. */
+:root {
+  color: var(--mp-text-primary);
+  font-family: var(--mp-font-sans);
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  height: 100vh;
+  overflow: hidden;
+  user-select: none;
+  background: transparent;
+}
+
+.mopet-dock {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--mp-pet-gap);
+  pointer-events: none;
+}
+
+.mopet-dock[data-edge="right"], .mopet-dock[data-edge="left"] { flex-direction: column; }
+
+.pet-slot {
+  position: relative;
+  width: var(--pet-size, var(--mp-pet-size));
+  height: var(--pet-size, var(--mp-pet-size));
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.pet-slot.entering .pet-figure { animation: mp-clone-enter 0.36s var(--mp-ease-spring) both; }
+.pet-slot.retiring { animation: mp-clone-exit 0.28s var(--mp-ease-in-out) forwards; }
+
+.pet-button {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 6px;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  touch-action: none;
+  pointer-events: auto;
+  cursor: grab;
+}
+.mopet-dock.dragging .pet-button { cursor: grabbing; }
+.pet-slot.retiring .pet-button { pointer-events: none; }
+.pet-button:focus-visible, .card-action:focus-visible { outline: 2px solid var(--agent-color); outline-offset: -2px; }
+.pet-figure { display: block; width: 100%; height: 100%; }
+
+.pet-sprite-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  transform-origin: 50% 100%;
+  pointer-events: none;
+}
+.pet-sprite-wrap.anim-breathe { animation: mp-breathe 4.2s var(--mp-ease-in-out) infinite; }
+.pet-sprite-wrap.anim-work { animation: mp-work-bob 1.15s var(--mp-ease-in-out) infinite; }
+.pet-sprite-wrap.anim-wait { animation: mp-wait-hop 2.6s var(--mp-ease-out) infinite; }
+.pet-sprite-wrap.anim-grin { animation: mp-grin-cheer 0.85s var(--mp-ease-spring) 1; }
+.pet-sprite-wrap.poking { animation: mp-poke-squish 0.34s var(--mp-ease-spring) 1 !important; }
+
+.pet-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: bottom center;
+  filter: var(--mp-shadow-pet);
+  pointer-events: none;
+  transition: transform 0.2s var(--mp-ease-out), filter 0.25s ease;
+}
+.mopet-dock[data-edge="left"][data-mirror="true"] .pet-img { transform: scaleX(-1); }
+.pet-slot:hover .pet-img { filter: drop-shadow(0 8px 20px rgba(139, 149, 255, 0.36)); }
+
+.pet-fallback {
+  display: grid;
+  place-items: center;
+  width: 72%;
+  height: 65%;
+  border-radius: 56% 56% 43% 43%;
+  background: linear-gradient(135deg, var(--agent-color), var(--agent-color-2));
+  color: #191426;
+  font-weight: 700;
+  font-size: calc(var(--pet-size) * 0.28);
+  filter: var(--mp-shadow-pet);
+}
+
+/* Subtle Ground Halo (unobtrusive, below sprite) */
+.pet-aura {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 62%;
+  height: 10px;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  filter: blur(7px);
+  transition: opacity 0.3s ease;
+}
+.pet-slot[data-state="wait"] .pet-aura { opacity: 0.62; background: var(--mp-state-wait); }
+.pet-slot[data-state="grin"] .pet-aura { opacity: 0.56; background: var(--mp-state-grin); }
+
+/* Clone Index Pill (only when same skin is reused) */
+.clone-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 4;
+  padding: 1px 5px;
+  border-radius: var(--mp-radius-pill);
+  background: var(--mp-surface-glass-strong);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--mp-border-strong);
+  font-family: var(--mp-font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--mp-text-primary);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.26);
+  pointer-events: none;
+}
+
+.particle {
+  position: absolute;
+  left: 50%;
+  top: 28%;
+  font-size: 13px;
+  pointer-events: none;
+  z-index: 20;
+  animation: mp-particle-float 0.78s var(--mp-ease-out) forwards;
+}
+
+/* ================================================================
+   MOPET REAL COMPONENT 2: Compact Info Card & Easter Egg Bubble
+   ================================================================ */
+.pet-popover {
+  position: absolute;
+  z-index: 2;
+  cursor: default;
+}
+.pet-popover.opening > div { animation: mp-card-in 0.24s var(--mp-ease-spring) both; }
+
+/* Click State 1: Compact Horizontal-Bar Info Card (Clickable to Jump) */
+.info-card {
+  position: relative;
+  width: min(var(--mp-card-width), calc(100vw - 12px));
+  padding: 9px 11px 10px;
+  border-radius: var(--mp-radius-card);
+  background: var(--mp-surface-glass);
+  backdrop-filter: var(--mp-blur-card);
+  border: 1px solid var(--mp-border);
+  box-shadow: var(--mp-shadow-card);
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform 0.16s var(--mp-ease-out), border-color 0.2s ease, background 0.2s ease;
+}
+.info-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--agent-color, #8b95ff), var(--agent-color-2, #c084fc), transparent);
+  opacity: 0.85;
+}
+.info-card[data-state="wait"] { border-color: var(--mp-state-wait-border); }
+.info-card[data-state="wait"]::before { background: linear-gradient(90deg, transparent, #f59e0b, #fbbf24, transparent); }
+.info-card[data-state="grin"] { border-color: var(--mp-state-grin-border); }
+.info-card[data-state="grin"]::before { background: linear-gradient(90deg, transparent, #34d399, #6ee7b7, transparent); }
+.info-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--mp-border-strong);
+  background: var(--mp-surface-glass-strong);
+}
+
+.card-action {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+.agent-identity { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.agent-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--agent-color), var(--agent-color-2));
+  box-shadow: 0 0 6px var(--agent-color);
+  flex-shrink: 0;
+}
+.agent-label { font-size: 10.5px; font-weight: 600; color: var(--mp-text-secondary); white-space: nowrap; }
+.source-tag {
+  font-size: 9px;
+  font-family: var(--mp-font-mono);
+  padding: 0.5px 5px;
+  border-radius: 5px;
+  background: var(--mp-surface-pill);
+  color: var(--mp-text-muted);
+  border: 1px solid var(--mp-border);
+}
+.header-right { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.state-tag {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--mp-radius-pill);
+}
+.state-tag.work { background: var(--agent-soft); color: var(--agent-color); }
+.state-tag.wait { background: var(--mp-state-wait-soft); color: #f59e0b; }
+.state-tag.grin { background: var(--mp-state-grin-soft); color: #34d399; }
+[data-theme="light"] .state-tag.grin { color: #059669; }
+.state-tag.idle { background: var(--mp-surface-pill); color: var(--mp-text-muted); }
+
+.card-dismiss {
+  position: relative;
+  z-index: 1;
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--mp-text-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.card-dismiss:hover { background: var(--mp-surface-hover); color: var(--mp-text-primary); }
+
+.task-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--mp-text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-bottom: 5px;
+}
+.task-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--mp-text-muted);
+}
+.project-pill {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 112px;
+}
+.think-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--mp-surface-pill);
+  color: var(--mp-text-primary);
+  font-family: var(--mp-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+/* Ultra-Compact Single-Line Horizontal Metric Strips */
+.metrics-strips {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--mp-border);
+}
+.hbar-row {
+  display: grid;
+  grid-template-columns: 36px 1fr 28px;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+  line-height: 1.1;
+}
+.hbar-label {
+  color: var(--mp-text-muted);
+  white-space: nowrap;
+}
+.hbar-track {
+  height: 4px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--mp-surface-track);
+  overflow: hidden;
+}
+.hbar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--agent-color), var(--agent-color-2));
+  transition: width 0.35s var(--mp-ease-out);
+}
+.hbar-fill.warn { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+.hbar-fill.high { background: linear-gradient(90deg, #fb7185, #f43f5e); }
+.hbar-val {
+  font-family: var(--mp-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: right;
+  color: var(--mp-text-secondary);
+}
+
+.auto-close-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  transform-origin: left;
+  background: linear-gradient(90deg, var(--agent-color), var(--agent-color-2));
+  opacity: 0.45;
+}
+
+/* Click State 2: Compact Easter Egg Bubble (Does NOT trigger jump) */
+.easter-bubble {
+  position: relative;
+  width: min(196px, calc(100vw - 12px));
+  overflow-wrap: anywhere;
+  padding: 9px 11px;
+  border-radius: var(--mp-radius-bubble);
+  background: var(--mp-surface-glass);
+  backdrop-filter: var(--mp-blur-card);
+  border: 1px solid var(--agent-border, var(--mp-border-strong));
+  box-shadow: var(--mp-shadow-card);
+  cursor: default;
+}
+.easter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--agent-color, #a78bfa);
+}
+.easter-text { font-size: 11.5px; line-height: 1.5; color: var(--mp-text-primary); }
+.easter-tail {
+  position: absolute;
+  bottom: -5px;
+  right: 32px;
+  width: 9px;
+  height: 9px;
+  background: var(--mp-surface-glass);
+  border-right: 1px solid var(--agent-border, var(--mp-border-strong));
+  border-bottom: 1px solid var(--agent-border, var(--mp-border-strong));
+  transform: rotate(45deg);
+}
+.pet-popover[data-edge="top"] .easter-tail,
+.pet-popover[data-edge="left"] .easter-tail,
+.pet-popover[data-edge="right"] .easter-tail { display: none; }
+
+
+.focus-feedback {
+  position: absolute;
+  z-index: 3;
+  top: 18px;
+  left: 50%;
+  max-width: calc(100vw - 32px);
+  transform: translateX(-50%);
+  background: var(--mp-surface-glass-strong);
+  border: 1px solid var(--mp-border);
+  border-radius: var(--mp-radius-card);
+  box-shadow: var(--mp-shadow-card);
+  padding: 8px 12px;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-slot, .pet-slot.entering .pet-figure, .pet-sprite-wrap, .particle,
+  .pet-popover.opening > div { animation-duration: 1ms !important; }
+}
+
+.overflow-badge {
+  left: auto;
+  right: 4px;
+}
+
+.idle-card {
+  cursor: default;
+}
+
+.source-tag {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.easter-bubble .auto-close-line {
+  left: 12px;
+  right: 12px;
+}
