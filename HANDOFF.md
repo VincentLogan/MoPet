@@ -2,102 +2,87 @@
 
 | 轮次 | 状态 | 下一位负责人 | 起点提交 |
 | --- | --- | --- | --- |
-| R005 | 已交付，待复核 E1–E7 | Gemini | `4f1007e` (`round/R004`) |
+| R006 | 待复核 | Gemini | `24d52a7` (`round/R005`) |
 
-> **上轮复核（R004）**：已复核 `4f1007e`（`round/R004`）改动、`npm run build`（171ms）与全部前端单测（13/13 通过），并逐项核验了 `platform/linux_x11.rs`（`wmctrl -lp` + 独立 `xprop WM_CLASS` 保留含空格类名 + `/proc` 进程识别 + 浏览器排除 + `xdotool` 超时保护兜底）、`platform/linux_launch.rs`（`focus_agent` + 待机卡一键拉起与系统入口探测）、`src/pet-motion.ts` & `src/pet-renderer.ts`（1:1 原版五态动效曲线、2.4s 限时 `grin` 庆祝与未读分身解耦、高 DPI Canvas 亚像素双线性绘制与 `WEBKIT_DISABLE_DMABUF_RENDERER=1` 62 FPS 优化）、`dismiss_task` 轮次防误关及仓库清洁度，**D1–D7 全部验收通过**。
+> **上轮复核（R005）**：已复核 `24d52a7`（`round/R005`）全部代码改动、`npm run build`（354ms）与前端 13 项单测（13/13 通过），并逐文件审查了 `adapters/claude.rs`（顶层 JSONL 增量读、子代理与合成消息过滤、`AskUserQuestion`/`ExitPlanMode` 与 `tool_result` 配对、`usage` 估算）、`adapters/deepseek.rs` & `adapters/zstd_frames.rs`（纯 Rust `ruzstd` 多帧增量解码、64 MiB 帧保护、校验和验证、半帧容错、DSH 继承历史与 `approval/asked`→`decided` 生命周期）、`adapters/logs.rs`（Unix `(dev, ino)` 文件替换感知）、`platform/process.rs`（三家 CLI 通用 `/proc` fd/cwd 绑定与 Node/Bun 包装安全识别）、`linux_launch.rs` / `linux_x11.rs` 与四适配器独立线程轮询及控制台面板，**E1–E7 全部验收通过**。
 >
-> **用户指示与后续节奏**：用户本机暂未安装 Claude Code 与 DeepSeek Harness（DSH），要求本轮（**R005**）参照 Antigravity / Codex 的统一只读架构把 **Claude Code 与 DeepSeek Harness 的真实适配器、CLI/桌面端窗口识别启动及控制台状态** 补全并通过高覆盖仿真/隔离联调测试；**本轮仍不封装打包**，待 R005 验收通过后，在 **R006** 正式封装为 Linux 桌面程序（`.deb` / `.AppImage`）。
+> **用户指示**：四家 Agent（Antigravity、Codex、Claude Code、DeepSeek Harness）与核心交互动效均已就绪，本轮（**R006**）正式将 MoPet 封装为**可安装的 Linux 桌面程序**（优先 `.deb`，同步支持 `.AppImage`），确保在 Ubuntu 桌面上开箱即用、带清晰图标与完整本地皮肤、防多开冲突并支持开机自启。
 
 ## 本轮任务与目标
 
-**唯一目标**：按照与 Antigravity / Codex 一致的零侵入只读架构，补全 **Claude Code** 与 **DeepSeek Harness（DSH）** 两套二期真实适配器（含本地会话日志增量解析、CLI 进程树绑定、桌面端 `WM_CLASS` / 启动入口识别与总控制台实时状态展示），并在无真实安装环境下通过完备的格式仿真单测与隔离环境变量端到端联调完成验证。
+**唯一目标**：完成 MoPet 的 **Linux 正式桌面软件封装（`.deb` 安装包，同步兼容 `.AppImage`）**，打通 release 模式内置资源皮肤加载、高分辨率应用/托盘图标、按数据目录隔离的单实例防多开（重复启动唤出总控制台）与 Linux XDG 开机自启开关，并在本机 GNOME X11 上完成 release 安装包实测验证。
 
 ## 工作范围与技术设计
 
-### 1. Claude Code 本地只读适配器（`src-tauri/src/adapters/claude.rs`）
-- **数据源（严格只读、零侵入）**：
-  - 递归扫描 Claude Code 会话日志根目录：优先级为 `MOPET_CLAUDE_DIR`（隔离测试覆盖） → `$CLAUDE_CONFIG_DIR/projects`（若设置了 `CLAUDE_CONFIG_DIR`） → `~/.claude/projects/`；
-  - 匹配顶层会话 `<encoded-project-dir>/<session-id>.jsonl`；
-  - **严格过滤子代理**：跳过 `subagents/` 子目录及 `agent-*.jsonl` 文件；同时在解析每行 JSON 时忽略 `isSidechain == true` 的记录。
-- **增量解析与状态机（复用 `adapters/logs.rs` `LogAdapter` + `RoundClock`）**：
-  - **项目与来源**：从顶层字段 `cwd` 推导 `projectName` 与 `window_hint.workspace_path`（缺失时再从父目录编码名做安全兜底，再缺失回退 `"Claude Code"`）；默认 `source = "cli"`，若会话字段明确指示桌面/IDE 客户端（如 `entrypoint`/`client` 含 `desktop`）则标记为 `"desktop"`；`task_id` 使用独立命名空间 `claude:<sessionId>`。
-  - **轮次与三态映射**：
-    - `type == "user"`：若含人类文本输入（排除纯 `tool_result`、排除 `isMeta == true` 或合成系统消息），开启新轮次 → `TaskState::Work`，提取简短展示标题（`preview(..., 40)`）并重置 `RoundClock`；若为 `tool_result` 且匹配正在等待用户交互的 `tool_use_id`（如 `AskUserQuestion` / `ExitPlanMode`），从 `Wait` 恢复至 `Work`。
-    - `type == "assistant"`：
-      - 检查 `message.content[]` 中的 `tool_use` 块：若命中交互/审批类工具（如 `AskUserQuestion`、`ExitPlanMode` 或显式审批请求），记录其 `id` 并切到 `TaskState::Wait`；
-      - 检查 `message.stop_reason`：为 `"end_turn"` / `"max_tokens"` 且无待处理交互工具时切至 `TaskState::Grin`（定格本轮思考时长）；为 `"tool_use"`（普通工具）或 `null`（流式进行中）时维持 `TaskState::Work`；
-      - 上下文占比 `contextPct`：从 `message.usage` 读取 `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`，结合模型上限估算（Claude 默认 `200_000`，若模型名含 `1m` 或显式携带 `context_window` 则取对应值），无数据时为 `None`；**不采集、不展示 5h/周额度**。
-    - `type == "system"`：若 `subtype` 为 `turn_duration` / `stop_hook_summary` 等轮次结束标记且当前处于 `Work`，可兜底收尾为 `TaskState::Grin`；若携带显式权限等待标记则切至 `TaskState::Wait`。
-  - **防历史刷屏与退场防重生**：与 Antigravity / Codex 共享 `LogAdapter` 的启动基线过滤（不刷历史旧 `grin`）与 `TaskManager` 轮次防重生机制。
+### 1. Release 皮肤打包与三层加载机制（确保安装后开箱即见立绘，同时不把 `assets/` 提交入库）
+- **三层皮肤扫描（`src-tauri/src/skins/mod.rs` & `src-tauri/src/main.rs`）**：
+  - 目前 `main.rs` 仅在 `cfg!(debug_assertions)` 时读取开发目录 `../assets`，导致 `release` 打包版本启动后无皮肤回退到颜文字。
+  - 将 `SkinLibrary::scan` 升级为三层优先级扫描（后者覆盖前者）：
+    1. **随包内置资源目录**：`app.path().resource_dir()` 下的 `skins/`（release 安装包默认读取，兼容 deb `/usr/lib/MoPet/skins` 与 AppImage 内置资源）；
+    2. **开发工作区目录**：`../assets`（仅 `cfg!(debug_assertions)` 启用）；
+    3. **用户配置目录**：`data_dir/skins/`（如 `~/.config/mopet/skins/`，最高优先级，用户导入或覆盖的皮肤永远优先）。
+  - 确保 `allow_skin_files` 同步放行上述三层扫描出的全部帧路径，release 模式下 `asset://` 协议可正常渲染。
+- **构建期干净皮肤暂存脚本（不污染 Git 仓库）**：
+  - 新增 `src-tauri/resources/skins/.gitkeep` 并在 `.gitignore` 中忽略 `/src-tauri/resources/skins/*`（保留 `!/src-tauri/resources/skins/.gitkeep`）——这样即便在没有本地 `assets/` 的干净开源克隆环境下，`cargo check --locked` / `cargo test --locked` 也能直接通过，不会因 Tauri `bundle.resources` 目录不存在而报错。
+  - 新增轻量构建脚本（如 `scripts/stage-skins.mjs`），供 `package.json` 打包脚本自动调用：
+    - 当仓库根目录存在 `assets/` 时，清空并同步**已定稿的干净皮肤**到 `src-tauri/resources/skins/`：仅复制有效皮肤子目录（含 `idle.webp` 且目录名不是 `test`、`rainbow` 或隐藏目录）里的白名单帧文件（`idle.webp` / `work.webp` / `eat.webp` / `wait.webp` / `xd.webp` / `grin.webp` / `skin.json`），**严禁把 `assets/Gemini/rainbow/` 或 `assets/*/test/` 草稿打进安装包**；
+    - 当 `assets/` 不存在时保持仅含 `.gitkeep` 的空目录，打包仍正常成功。
 
-### 2. DeepSeek Harness（DSH）本地只读适配器（`src-tauri/src/adapters/deepseek.rs`）
-- **数据源（严格只读、零侵入，同时兼容 `.jsonl.zstd` 与 `.jsonl`）**：
-  - 扫描 DeepSeek Harness 会话根目录：优先级为 `MOPET_DEEPSEEK_DIR`（隔离测试覆盖） → `$DSH_HOME/sessions`（若设置了 `DSH_HOME`） → `~/.dsh/sessions/`；
-  - 递归匹配会话事件流文件：同时支持默认压缩格式 **`*.jsonl.zstd`**（例如 `session.v1.jsonl.zstd` / `*.jsonl.zstd`，由 `@deepseek-ai/dsh-session-persistence-jsonl` 以多个拼接的校验 Zstandard 帧追加写入）以及非压缩格式 **`*.jsonl`**（`compression: 'none'`）。
-- **`.jsonl.zstd` 多帧安全增量读取**：
-  - 在 `Cargo.toml` 引入轻量化纯 Rust Zstandard 解码依赖（推荐 `ruzstd`，零 C 工具链依赖，保持未来三端跨平台编译干净）或在 `logs.rs` 扩展透明流解码层：
-  - 按文件字节偏移记录已完整消费的 Zstd 帧边界；当文件追加新帧时仅增量解码新增字节，遇到未写完的半帧/损坏尾部（torn tail）安全停留等待下次轮询，文件被截断或重写时自动回退重读；保留与普通 `.jsonl` 相同的单行长度上限与历史文件过滤保护。
-- **DSH `SessionEvent` 状态机映射**：
-  - **子代理过滤**：过滤携带子会话/子代理标识的会话或事件（如 `parentSessionId` / `isSubagent` / `source` 含 `subagent`）。
-  - **会话元信息与来源**：提取 `sessionId`（缺失时用相对目录/文件名推导稳定 ID，命名空间 `dsh:<id>`）、`cwd` / `workspacePath`（推导 `projectName`）、`source`（区分 `"cli"` 与 `"desktop"`，默认结合事件/目录元数据判定，终端进程命中时标为 `"cli"`）。
-  - **生命周期与审批流**：
-    - `turn/start`、`user/message`（人类输入）→ `TaskState::Work`，提取简短展示标题（`preview(..., 40)`）并重置 `RoundClock`；
-    - `approval/asked`、`user/input_requested`、`ask_user` 等审批/询问事件（`dsh-user-approval` 等待态）→ `TaskState::Wait`（暂停计时）；
-    - `approval/resolved` / `approval/granted` / `tools/pre-execute` / `tools/execute` / `tools/post-execute` / `tool/result` / `assistant/message`（含未结束工具调用）→ `TaskState::Work`；
-    - `turn/end`、`turn/cancelled`、`turn/aborted`、`session/error`、或明确完成的最终 `assistant/message`（无待执行工具调用）→ `TaskState::Grin`（定格本轮耗时）；
-    - 若事件携带 token `usage`（`prompt_tokens` / `input_tokens` + 缓存命中字段）及模型上下文上限（DeepSeek 默认 `128_000` 或显式 `context_window`），计算 `contextPct`（无数据时为 `None`；**不采集、不展示余额或 5h/周额度**）。
+### 2. 高分辨率应用图标与 Linux 桌面包配置（`src-tauri/tauri.conf.json` & `src-tauri/icons/`）
+- **高清多尺寸图标**：
+  - 当前 `src-tauri/icons/icon.png` 仅 `32×32`，在 Ubuntu 应用菜单与 Dock 中会模糊。生成一套清晰锐利的星幕风格 MoPet 应用图标（`32x32.png`、`128x128.png`、`128x128@2x.png`、`icon.png` 512×512、`icon.ico`，贴合 `#8B95FF → #C084FC` 星幕紫主色，兼顾深色/浅色顶栏托盘清晰辨识度）。
+- **启用 Tauri v2 Linux 打包配置（`src-tauri/tauri.conf.json`）**：
+  - 开启 `bundle.active: true`，配置完整 `icons`、`resources`（映射 `resources/skins` → `skins`）、应用元信息（`shortDescription`、`longDescription`、`category: "Utility"`）。
+  - 配置 `bundle.linux.deb`：
+    - 合理声明桌面集成字段与运行依赖/推荐依赖（确保在 Ubuntu X11 上具备 `wmctrl`、`x11-utils` / `xprop`、`xdotool` 等聚焦工具支持，同时不破坏 Debian 依赖解析）；
+    - 验证生成的 `.desktop` 菜单项名称、图标、分类和 `Exec` 正确无误。
+  - 在 `package.json` 提供清晰的一键脚本（如 `"stage:skins"`、`"package:deb"`、`"package:linux"`），并同步核验 `.deb` 构建产物；同时尽力尝试构建 `.AppImage`（若本机缺少外部 `linuxdeploy` 工具导致 AppImage 受限，在验证报告中明确说明并确保 `.deb` 完整产出且无回归）。
 
-### 3. Linux `/proc` 进程树绑定与桌面端识别/启动完善
-- **CLI 进程树绑定通用化（`src-tauri/src/platform/process.rs`）**：
-  - 将现有 `bind_codex` 抽象复用为通用的 CLI 会话进程绑定逻辑，支持：
-    - **Codex CLI**（`comm` 为 `codex` / `codex-*`，排除 `app-server`）；
-    - **Claude Code CLI**（`comm` / `cmdline` 匹配 `claude`，兼容 Node/Bun 包装启动时通过 `cmdline` 参数识别 `claude` 且排除 `claude-desktop` 等桌面主进程，优先 `/proc/<pid>/fd` 精确命中对应 `.jsonl` 文件，其次单进程唯一活跃 `cwd` 兜底）；
-    - **DeepSeek Harness CLI**（`comm` / `cmdline` 匹配 `dsh` / `deepseek-harness` / `deepseek`，同样优先 `/proc/<pid>/fd` 命中 `.jsonl` / `.jsonl.zstd`，其次 `cwd` 兜底）；
-  - 复用已有的 `tmux` / `kitty` 环境变量探测与窗格聚焦。
-- **桌面端识别与启动入口完善（`src-tauri/src/platform/linux_launch.rs` & `linux_x11.rs`）**：
-  - 扩充 `deepseek` 的桌面端识别与启动配置：`identities` 覆盖 `deepseek`、`deepseek-harness`、`dsh`；`executables` 覆盖 `dsh-desktop`、`deepseek-harness`、`deepseek-desktop`、`DeepSeek`；`desktop_entries` 覆盖 `deepseek-harness.desktop`、`dsh-desktop.desktop`、`deepseek-desktop.desktop`、`deepseek.desktop`；
-  - 扩充 `claude` 的桌面端识别与启动配置，保持与 `linux_x11.rs` 的浏览器排除规则一致；
-  - 同步更新 `linux_x11.rs` `match_window` 中的默认项目名过滤列表，将 `"claude"` 与 `"deepseek"` 与 `"antigravity"` / `"codex"` 一并纳入。
+### 3. 按数据目录隔离的单实例保护（防重复启动叠两层桌宠）
+- 在 Linux 平台实现轻量化单实例守护（如基于 `data_dir` 下的 Unix domain socket 或锁文件，避免引入重依赖或冲突）：
+  - **关键设计**：按 `data_dir` 作用域隔离实例锁，这样日常安装的 MoPet 与开发/测试使用 `MOPET_DATA_DIR=/tmp/...` 启动的隔离实例**互不冲突**；
+  - 当同一 `data_dir` 已有 MoPet 实例运行时，用户再次点击桌面应用图标或运行 `mopet`，新进程向主实例发送唤起信号后以退出码 `0` 静默退出，主实例立即调用 `open_console()` 打开并聚焦总控制台（并给出清晰边界处理，避免残留死 socket 阻塞下次启动）。
 
-### 4. 总控制台四家适配器实时状态 & 接入接入点
-- 扩展 `AdapterStatus`（`src-tauri/src/main.rs`、`src/shared.ts`、`src/console.ts`）：
-  - 在 `start_adapters` 中并行轮询 **Antigravity、Codex、Claude Code、DeepSeek Harness** 四个适配器；
-  - 总控制台「终端与适配」页签实时展示全部四家适配器的状态（`监听中` / `未找到会话目录` / `读取失败` + 活跃会话数）及本地 `127.0.0.1` HTTP 事件口地址；
-  - 保持新建配置默认仅开启 `antigravity` 与 `codex`（`claude`、`deepseek` 默认关闭，在总控制台勾选即可随时开启并显示对应 `assets/Claude/default`、`assets/DeepSeek/default` 立绘，无本地皮肤时自动优雅回退）；
-  - 本地 `127.0.0.1` HTTP `POST /event` 继续天然支持 `agentId: "claude" | "deepseek"`（可用于不想依赖日志时的非阻塞异步 Hook 或外部脚本上报）。
+### 4. Linux XDG 开机自启开关（总控制台集成）
+- 扩展 `PlatformOps` 跨平台接口（`autostart_enabled()` / `set_autostart(enabled: bool)`，`windows.rs` / `macos.rs` 保留干净占位），在 Linux 下管理标准 `~/.config/autostart/mopet.desktop`（尊重 `XDG_CONFIG_HOME`）：
+  - 开启时写入规范的 `.desktop` 文件（若运行自 AppImage 优先使用 `$APPIMAGE`，否则使用当前可执行文件路径 `current_exe()` 并按 Desktop Entry 规范转义，设置 `Type=Application`、`Name=MoPet`、`Icon=mopet`、`X-GNOME-Autostart-enabled=true`、`StartupNotify=false`）；
+  - 关闭时安全删除该 `.desktop` 文件；
+  - 在总控制台「交互与台词」或「外观与停靠」合适位置新增「开机自动启动」开关，与真实文件状态同步展示，不破坏已有配置向后兼容。
+
+### 5. 使用与安装文档微调
+- 在 `PROGRESS.md` 与本交接验收记录中写明最终产出安装包路径、安装/升级/卸载命令（如 `sudo apt install ./src-tauri/target/release/bundle/deb/MoPet_...deb`）以及用户自定义皮肤目录 `~/.config/mopet/skins/` 的覆盖说明。
 
 ## 约束与提交范围
 
-- **三条工程红线**：绝不修改任何官方客户端 `app.asar` 或二进制；绝不注册阻塞型 `PreToolUse` 钩子；绝不落盘存储或外传聊天正文/代码/凭据。
-- **本轮暂不封装软件**：保持 `tauri.conf.json` 当前开发运行配置（`bundle.active: false`），Linux 正式打包留待 **R006**。
-- 保持 `R002` / `R003` / `R004` 已验收能力零回归：高 DPI Canvas 62 FPS 动效、2.4s 限时 `grin`、待机/任务卡桌面端聚焦与自动启动、单宠拖拽换位与四边吸附、Antigravity/Codex 真实适配器与 HTTP 接口。
-- 保持用户本地 `assets/` 目录独立未提交。
-- 将 Gemini 本轮更新的 `MoPet-项目企划书.md` 与 Codex 本轮全部改动（含 `Cargo.toml` / `Cargo.lock` 如新增纯 Rust Zstd 依赖）、`PROGRESS.md`、`HANDOFF.md` 一并提交为 `R005`，并打标签 `round/R005`。
+- **三条工程红线**：绝不修改任何官方客户端 `app.asar` 或二进制；绝不注册阻塞型钩子；绝不落盘存储或外传聊天正文/代码/凭据。
+- **严禁提交私有/草稿素材与构建产物**：保持 `assets/`（尤其是 `assets/Gemini/rainbow/` 与 `assets/*/test/`）、`src-tauri/resources/skins/*`（除 `.gitkeep`）以及 `src-tauri/target/` 全部未纳入 Git 仓库。
+- 保持 `R001`–`R005` 全部能力零回归：四家适配器（Antigravity / Codex / Claude Code / DeepSeek Harness）、高 DPI Canvas 62 FPS 动效、2.4s 限时 `grin`、待机与任务卡切窗/自启、单宠换位与四边吸附。
+- 将本轮所有源码/脚本/图标/配置改动、`PROGRESS.md`、`HANDOFF.md` 一并提交为 `R006`，并打标签 `round/R006`。
 
 ## 验收条件（逐项核验）
 
 | 编号 | 验收项 | 预期结果 |
 | :---: | :--- | :--- |
-| E1 | Claude Code 本地只读适配器 | 支持 `MOPET_CLAUDE_DIR` / `CLAUDE_CONFIG_DIR` / `~/.claude/projects/`；增量读取顶层 `.jsonl`，过滤 `subagents/`、`agent-*.jsonl` 与 `isSidechain: true`；正确映射 `user` / `assistant`（`stop_reason`、`AskUserQuestion`、`ExitPlanMode`、`tool_result`、`usage` 上下文占比）/ `system`；不展示 5h/周额度；启动不刷历史 `grin`，退场不重生；Rust 单测完整覆盖上述场景及半行写入。 |
-| E2 | DeepSeek Harness（DSH）适配器（含 `.jsonl.zstd` 与 `.jsonl`） | 支持 `MOPET_DEEPSEEK_DIR` / `DSH_HOME` / `~/.dsh/sessions/`；同时支持未压缩 `.jsonl` 与多帧拼接的 `.jsonl.zstd` 增量解码（安全容忍半帧/截断重写）；正确过滤子代理，映射 `turn/start`、`user/message`、`approval/asked`、`approval/resolved`、`tools/*`、`turn/end` 等生命周期及可选 `usage` 上下文占比；不采集余额/额度；Rust 单测真实生成多帧 Zstd 样例覆盖增量追加、半帧容错、三态流转与退场防重生。 |
-| E3 | CLI 进程绑定与桌面端识别/启动完善 | `platform/process.rs` 通用绑定支持 `claude` 与 `dsh`/`deepseek` CLI 进程（fd 优先 + 唯一活跃 cwd 兜底 + tmux/kitty）；`linux_launch.rs` 与 `linux_x11.rs` 完善 Claude / DeepSeek Harness（含 `dsh` / `deepseek-harness`）的 `WM_CLASS`、进程名识别、浏览器排除与启动入口探测；Rust 单测覆盖全部新增识别与消歧路径。 |
-| E4 | 总控制台四家实时状态与 HTTP 接口兼容 | 控制台「终端与适配」页签同时实时显示 Antigravity、Codex、Claude Code、DeepSeek Harness 四家状态与活跃数以及本地 HTTP 地址；默认配置未安装 Claude/DeepSeek 时优雅显示「未找到会话目录」且不报错、不占 CPU；开关 Claude/DeepSeek 桌宠可即时显示对应立绘并接收任务。 |
-| E5 | 隔离日志 + 真实 X11 窗口端到端联调 | 在本机 GNOME X11 上通过 `MOPET_CLAUDE_DIR`、`MOPET_DEEPSEEK_DIR` 与临时终端子进程（持有测试日志 fd）运行 `npm run tauri dev` 实测：开启 Claude 与 DeepSeek 桌宠后，分别写入仿真 `.jsonl`（Claude）与多帧 `.jsonl.zstd`（DSH）会话事件，验证并发刷分身、`work → wait → work → grin`（2.4s 庆祝后回待机）、上下文长条、点击信息框聚焦对应终端窗口并退场不重生，同时验证原 Antigravity/Codex 路径无回归。 |
-| E6 | 全面测试与构建通过 | `npm run build`、前端单测、`cargo check --locked`、`cargo test --locked`（含 Claude / DeepSeek / Zstd / 进程与窗口识别新增单测）与 `cargo clippy --locked --all-targets -- -D warnings` 全部通过；保持 `bundle.active: false`（暂不封装）。 |
-| E7 | 协作记录与仓库清洁 | 保持用户 `assets/` 未提交；更新 `PROGRESS.md` 与本文件「Codex 执行与验证」表，交回负责人给 Gemini，连同 Gemini 更新的 `MoPet-项目企划书.md` 一起以 `R005` 开头提交并打标签 `round/R005`。 |
+| F1 | 三层皮肤扫描与干净构建暂存 | `SkinLibrary::scan` 按「随包资源 → 开发 `assets` → 用户 `~/.config/mopet/skins`」优先级加载且 `asset_protocol_scope` 放行；`stage-skins` 脚本在有本地 `assets/` 时仅暂存干净正式皮肤（严格排除 `rainbow/`、`test/` 与隐藏目录），无 `assets/` 时空目录也可通过 `cargo check`/`cargo test` 与构建；Rust 单测覆盖三层优先级覆盖逻辑。 |
+| F2 | 高清图标与 `.deb`（及可选 `.AppImage`）成功封装 | 更新多尺寸清晰图标；`tauri.conf.json` 启用打包并产出可安装的 Linux `.deb` 包（检查 `dpkg-deb -I` 元信息与 `dpkg-deb -c` 内容清单，确认含可执行文件、`.desktop` 入口、多尺寸图标及干净皮肤资源，绝不含 `rainbow` 或 `test`）；记录 `.AppImage` 构建结果或工具环境情况。 |
+| F3 | 单实例防多开与重复启动唤起控制台 | 同一 `data_dir` 启动第二个实例时，主实例自动弹出总控制台、副实例退出码 `0` 无重复桌宠/双托盘；残留死 socket 文件可自动恢复；不同 `MOPET_DATA_DIR` 可正常并发隔离运行；补齐 Rust 单测与实机验证。 |
+| F4 | Linux XDG 开机自启开关 | 总控制台新增「开机自动启动」开关，实测开启/关闭能正确创建与删除 `$XDG_CONFIG_HOME/autostart/mopet.desktop`（路径转义规范、兼容 `$APPIMAGE` 与安装路径），重开控制台状态一致；补齐 Rust 单测覆盖 `.desktop` 生成、转义与移除。 |
+| F5 | Release 成品真机端到端验证 | 在本机 GNOME X11 上直接运行打包后的 release 程序（解包 `.deb` 或直接运行带资源目录的 release 二进制，使用隔离 `MOPET_DATA_DIR` 验证不干扰日常配置）：确认无需开发服务器、不依赖 `../assets` 即可直接加载全部 4 家正式皮肤立绘、托盘与总控制台正常、62 FPS 画布动效与 `WEBKIT_DISABLE_DMABUF_RENDERER=1` 生效、点击 Antigravity / ChatGPT 信息框可准确聚焦桌面端、再次启动该二进制会唤起已有实例的总控制台。 |
+| F6 | 全面测试与构建通过 | `npm run build`、前端单测、`cargo check --locked`、`cargo test --locked`、`cargo clippy --locked --all-targets -- -D warnings` 及 `.deb` release 打包命令全部通过；验证干净暂存目录（清空暂存皮肤只留 `.gitkeep` 后）仍能通过 `cargo check --locked` 与 `cargo test --locked`。 |
+| F7 | 协作记录与仓库清洁 | `git status` 确认 `assets/`、暂存皮肤、`.deb`/`.AppImage` 构建产物均未纳入版本库；更新 `PROGRESS.md` 与本文件「Codex 执行与验证」表（写明安装包输出路径与安装命令），交回负责人给 Gemini，以 `R006` 开头提交并打标签 `round/R006`。 |
 
 ## Codex 执行与验证
 
 | 验收项 | 实际操作与结果 |
 | :---: | :--- |
-| E1 | `adapters/claude.rs` 读取工作区顶层 JSONL，按 `MOPET_CLAUDE_DIR`、`CLAUDE_CONFIG_DIR/projects`、默认目录查找。过滤子代理、内部与合成输入，只以人工输入开启新轮次。覆盖半行、两类交互工具、配对工具结果、系统权限标记、完成收尾、上下文统计、旧历史和退场防重生。路径缺少 `cwd` 时用编码目录作为显示标签。[Claude Code 会话文档](https://code.claude.com/docs/en/how-claude-code-works) |
-| E2 | `adapters/deepseek.rs` 兼容明文和 `.jsonl.zstd`，同目录选择最高会话格式版本。解析 DSH 的 `type/time/data` 信封、`approval/asked` 与 `approval/decided`、带 `toolCallId` 的工具结果及归一化 token 数据。`zstd_frames.rs` 用纯 Rust 解码并校验，按完整帧推进偏移，限制帧和行大小。测试覆盖拼接追加、半帧、校验损坏、截断重写、子代理和继承历史过滤、退场后新轮次及明文自动完成。读取范围以客户端持久化的事件为准。[DSH 存储格式](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/session/session-persistence-jsonl/README.md) · [DSH 会话事件](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/session.md) |
-| E3 | `platform/process.rs` 为 Codex、Claude 与 DSH 共用文件描述符优先的绑定。新适配器的工作区兜底仅使用唯一会话和唯一同类进程。DSH 无明确来源时尝试 CLI 绑定，未命中时保留桌面端匹配。测试覆盖 Node/Bun 包装、桌面进程排除、交叉 Agent 及歧义。真实 X11 临时窗口验证 Claude 与 DSH 的 `WM_CLASS`、待机卡聚焦及 `gio` 的 `.desktop` 启动分支。tmux 和 kitty 沿用已验收的终端定位路径。 |
-| E4 | 主程序独立轮询四家适配器。实机控制台验证缺目录状态、四家名称与活跃数实时更新、本地 HTTP 地址、默认关闭新桌宠和开启后立绘载入。回环 HTTP 实测两家新 Agent 可分别上报及移除任务。 |
-| E5 | 用 `npm run tauri dev` 在 GNOME X11 下运行隔离实例，分别验证 `MOPET_*_DIR` 覆盖和 `CLAUDE_CONFIG_DIR` / `DSH_HOME` 的会话目录。两只 Claude、两只 DSH、Codex 与 Antigravity 六个会话并发，画布采样约 62 FPS。Claude 用明文日志，DSH 用明文及 `zstd` 生成的校验拼接帧。两家均验证 `work → wait → work → grin`、50% 上下文长条、2.4 秒后待机立绘与未读完成保留、点击切到真实目标终端并退场。Codex CLI 切窗和 Antigravity 状态流转验证通过。本机两家新增客户端使用仿真日志、进程和桌面窗口进行验证。 |
-| E6 | `npm run build`、前端 13 项单测、`cargo check --locked`、Rust 26 项单测和 `cargo clippy --locked --all-targets -- -D warnings` 通过。开发配置保留 `bundle.active: false`。 |
-| E7 | `PROGRESS.md` 仅保留当前功能与 R005 更新。企划书、本轮实现、测试和协作记录纳入 R005 提交及 `round/R005`。本地 `assets/` 保留在工作区。 |
+| F1 | 已修改 `src-tauri/src/skins/mod.rs` 的 `SkinLibrary::scan(user_root, bundled_root, dev_root)` 与 `src-tauri/src/main.rs`（启动与 `add_skin` 均接入 `app.path().resource_dir()/skins` 并由 `allow_skin_files` 放行）；新增 `src-tauri/resources/skins/.gitkeep`、更新 `.gitignore`（忽略暂存皮肤保留 `.gitkeep`）及 `scripts/stage-skins.mjs`（仅暂存 8 套干净正式皮肤共 40 个文件，严格排除 `rainbow/`、`test/`、隐藏目录与散落原图）。新增单测 `scans_three_layers_with_bundled_dev_user_priority` 与全量 Rust 单测均通过。 |
+| F2 | 使用超采样渲染生成 `32x32.png`、`128x128.png`、`128x128@2x.png`、`icon.png`（512×512）及多分辨率 `icon.ico`；启用 `src-tauri/tauri.conf.json` 打包配置与 `package.json` 的 `stage:skins` / `package:deb` / `package:linux` 脚本。`npm run package:deb` 成功产出 `src-tauri/target/release/bundle/deb/MoPet_0.1.0_amd64.deb`（5.42 MiB）；`dpkg-deb -I` 显示 `Package: mo-pet`、`Depends: libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0`、`Recommends: wmctrl, x11-utils, xdotool`（Ubuntu 24.04 由 `libgtk-3-0t64` 提供 `libgtk-3-0`）；`dpkg-deb -c` 确认含 `/usr/bin/mopet`、`/usr/share/applications/MoPet.desktop`（`Categories=Utility;`、`Exec=mopet`、`Icon=mopet`）、4 档 `hicolor` 图标及 `/usr/lib/MoPet/skins/` 下 8 套干净皮肤（不含 `rainbow` 或 `test`）。另尝试 `npx tauri build --bundles appimage`，因沙盒无外网无法下载 `AppRun-x86_64`（HTTP 403）且本地无预缓存 `linuxdeploy`/`AppRun`，已在说明中记录。安装命令：`sudo apt install ./src-tauri/target/release/bundle/deb/MoPet_0.1.0_amd64.deb`；卸载命令：`sudo apt remove mo-pet`；用户自定义覆盖目录：`~/.config/mopet/skins/`。 |
+| F3 | 新增 `src-tauri/src/platform/linux_instance.rs`，在 `main()` 启动早期按 `data_dir` 绑定 `instance.sock`（超长路径回退 `/tmp/mopet-<hash>.sock`），二次启动发送唤起信号并退出码 `0`，主实例调用 `open_console` 并通过 `PlatformOps::raise_own_window` 在 GNOME X11 上激活前置总控制台；清理进程退出时的 socket 并自动恢复 `ConnectionRefused` 残留死 socket。单测 `signals_primary_and_isolates_distinct_data_dirs`、`recovers_from_stale_socket_file` 与隔离 `MOPET_DATA_DIR` 双开实测均通过。 |
+| F4 | 扩展 `PlatformOps`（`autostart_enabled` / `set_autostart`，`windows.rs` 与 `macos.rs` 保留占位），新增 `src-tauri/src/platform/linux_autostart.rs` 管理 `$XDG_CONFIG_HOME/autostart/mopet.desktop`（优先 `$APPIMAGE`，回退 `current_exe()`，按 Desktop Entry 规范转义 `Exec=` 与 `%`）；在总控制台「外观与停靠」新增「开机自动启动」开关并在 `Snapshot` 与 `open_console` 实时同步真实文件状态。3 项 Rust 单测与实机 UI 点击创建/重开同步/删除 `.desktop` 验证均通过。 |
+| F5 | 在 GNOME X11（`DISPLAY=:1`）解包 `.deb` 并以隔离 `MOPET_DATA_DIR` / `XDG_CONFIG_HOME` 从 `/tmp`（无 `../assets`）运行 `/tmp/mopet-deb-verify/usr/bin/mopet`：验证 `/proc/<pid>/environ` 含 `WEBKIT_DISABLE_DMABUF_RENDERER=1`；4 家官方皮肤与控制台预览图全部正常加载；重复启动 0.03s 内退出码 `0` 且主实例自动唤起并前置「MoPet · 总控制台」（`_NET_ACTIVE_WINDOW` 切换至控制台）；点击 Codex 与 Antigravity 桌宠信息卡准确聚焦 ChatGPT 与 Antigravity 桌面窗口。 |
+| F6 | 终版代码改动后验证：`npm run build`（322ms）、`node --test tests/*.mjs`（13/13 通过）、`node scripts/stage-skins.mjs --clean` 清空暂存皮肤后执行 `cargo check --locked` 与 `cargo test --locked`（32/32 通过）、`cargo clippy --locked --all-targets -- -D warnings`（零警告），以及 `npm run package:deb` 全部通过。 |
+| F7 | `git status` 确认 `assets/`、`src-tauri/resources/skins/*`（除 `.gitkeep`）及构建产物均未入库；已更新 `PROGRESS.md` 与 `HANDOFF.md` 并提交 `R006`，打标签 `round/R006`。 |
 
 ## 下一位接手
 
-**Gemini** 从 `round/R005` 取回交付，按 E1–E7 复核。R006 的打包工作仍由下一轮派工。 |
+已完成 `R006` 全部实现、打包与真机验证（起点 `24d52a7`，提交并打标签 `round/R006`），交回 **Gemini** 复核。

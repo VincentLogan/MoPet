@@ -1,5 +1,7 @@
 # 企划书第三节所列的本地参考皮肤
 /assets/Gemini/rainbow/
+/src-tauri/resources/skins/*
+!/src-tauri/resources/skins/.gitkeep
 /node_modules/
 /dist/
 /src-tauri/target/

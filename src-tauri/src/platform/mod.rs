@@ -1,6 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "linux")]
+mod linux_autostart;
+#[cfg(target_os = "linux")]
+pub mod linux_instance;
+#[cfg(target_os = "linux")]
 mod linux_launch;
 #[cfg(target_os = "linux")]
 mod linux_x11;
@@ -54,6 +58,13 @@ pub trait PlatformOps: Send + Sync {
     fn fullscreen_active(&self) -> bool {
         false
     }
+    fn autostart_enabled(&self) -> bool {
+        false
+    }
+    fn set_autostart(&self, _enabled: bool) -> Result<(), String> {
+        Err("当前平台暂不支持开机自动启动。".into())
+    }
+    fn raise_own_window(&self, _title_fragment: &str) {}
 }
 
 pub fn process_alive(pid: u32) -> bool {

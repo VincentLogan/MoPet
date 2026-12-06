@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "stage:skins": "node scripts/stage-skins.mjs",
+    "package:deb": "npm run stage:skins && tauri build --bundles deb",
+    "package:linux": "npm run stage:skins && tauri build --bundles deb,appimage",
     "tauri": "tauri"
   },
   "dependencies": {

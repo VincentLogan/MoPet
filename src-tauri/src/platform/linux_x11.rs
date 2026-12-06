@@ -8,6 +8,7 @@ use std::{
 };
 
 use super::{
+    linux_autostart,
     linux_launch::{self, Client},
     process::{self, Mux},
     FocusResult, PlatformOps, WindowHint,
@@ -489,6 +490,32 @@ impl PlatformOps for LinuxX11 {
             .is_some_and(|output| {
                 String::from_utf8_lossy(&output.stdout).contains("_NET_WM_STATE_FULLSCREEN")
             })
+    }
+
+    fn autostart_enabled(&self) -> bool {
+        linux_autostart::enabled()
+    }
+
+    fn set_autostart(&self, enabled: bool) -> Result<(), String> {
+        linux_autostart::set_enabled(enabled)
+    }
+
+    fn raise_own_window(&self, title_fragment: &str) {
+        let Ok(output) = command("wmctrl", &["-lp"]) else {
+            return;
+        };
+        let pid = std::process::id();
+        let Some(target) = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(parse_window)
+            .find(|window| window.pid == pid && window.title.contains(title_fragment))
+        else {
+            return;
+        };
+        let initial = command("wmctrl", &["-ia", &target.id]);
+        if !(initial.is_ok() && wait_for_focus(&target.id, 6)) {
+            let _ = activate_with_xdotool(&target.id);
+        }
     }
 }
 

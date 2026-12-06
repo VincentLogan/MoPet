@@ -94,6 +94,7 @@ export interface AppSnapshot {
   pets: Pet[];
   tasks: Task[];
   suppressPets: boolean;
+  autostart: boolean;
   adapters: {
     antigravity: SourceStatus;
     codex: SourceStatus;

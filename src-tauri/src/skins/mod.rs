@@ -44,8 +44,15 @@ pub struct SkinLibrary {
 }
 
 impl SkinLibrary {
-    pub fn scan(user_root: &Path, dev_root: Option<&Path>) -> Self {
+    pub fn scan(
+        user_root: &Path,
+        bundled_root: Option<&Path>,
+        dev_root: Option<&Path>,
+    ) -> Self {
         let mut skins = BTreeMap::new();
+        if let Some(bundled_root) = bundled_root {
+            scan_root(bundled_root, &mut skins);
+        }
         if let Some(dev_root) = dev_root {
             scan_root(dev_root, &mut skins);
         }
@@ -211,7 +218,7 @@ mod tests {
         fs::write(draft.join("idle.webp"), []).unwrap();
 
         let user = root.join("skins");
-        let library = SkinLibrary::scan(&user, Some(&dev));
+        let library = SkinLibrary::scan(&user, None, Some(&dev));
         assert_eq!(library.skins().len(), 1);
         let frames = &library.skins()[0].frames;
         assert!(frames.work.ends_with("eat.webp"));
@@ -219,13 +226,82 @@ mod tests {
         assert_eq!(frames.grin, frames.idle);
 
         let id = import_skin(&user, "codex", &skin).unwrap();
-        let library = SkinLibrary::scan(&user, Some(&dev));
+        let library = SkinLibrary::scan(&user, None, Some(&dev));
         assert!(library
             .primary("codex", &id)
             .unwrap()
             .frames
             .work
             .ends_with("eat.webp"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scans_three_layers_with_bundled_dev_user_priority() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("mopet-skin-layers-{stamp}"));
+        let bundled = root.join("bundled");
+        let dev = root.join("dev");
+        let user = root.join("user");
+
+        // Bundled provides base skins for antigravity and codex.
+        for rel in ["Gemini/shared", "ChatGPT/default"] {
+            let dir = bundled.join(rel);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("idle.webp"), []).unwrap();
+        }
+        fs::write(
+            bundled.join("Gemini/shared/skin.json"),
+            r#"{"name":"BundledName"}"#,
+        )
+        .unwrap();
+
+        // Dev overrides Gemini/shared and adds Claude/default.
+        for rel in ["Gemini/shared", "Claude/default"] {
+            let dir = dev.join(rel);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("idle.webp"), []).unwrap();
+        }
+        fs::write(dev.join("Gemini/shared/skin.json"), r#"{"name":"DevName"}"#).unwrap();
+
+        // User overrides Gemini/shared and adds DeepSeek/custom.
+        for rel in ["antigravity/shared", "deepseek/custom"] {
+            let dir = user.join(rel);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("idle.webp"), []).unwrap();
+        }
+        fs::write(
+            user.join("antigravity/shared/skin.json"),
+            r#"{"name":"UserName"}"#,
+        )
+        .unwrap();
+
+        let library = SkinLibrary::scan(&user, Some(&bundled), Some(&dev));
+        let shared = library.primary("antigravity", "shared").unwrap();
+        assert_eq!(shared.name, "UserName");
+        assert!(shared.frames.idle.starts_with(user.canonicalize().unwrap()));
+
+        // Without user layer, dev overrides bundled.
+        let empty_user = root.join("empty_user");
+        let without_user = SkinLibrary::scan(&empty_user, Some(&bundled), Some(&dev));
+        let shared_dev = without_user.primary("antigravity", "shared").unwrap();
+        assert_eq!(shared_dev.name, "DevName");
+        assert!(shared_dev.frames.idle.starts_with(dev.canonicalize().unwrap()));
+        assert!(without_user.primary("codex", "default").is_some());
+        assert!(without_user.primary("claude", "default").is_some());
+
+        // Release mode (dev = None) still loads bundled and lets user override.
+        let release_only = SkinLibrary::scan(&user, Some(&bundled), None);
+        assert_eq!(
+            release_only.primary("antigravity", "shared").unwrap().name,
+            "UserName"
+        );
+        assert!(release_only.primary("codex", "default").is_some());
+        assert!(release_only.primary("claude", "default").is_none());
+
         fs::remove_dir_all(root).unwrap();
     }
 }

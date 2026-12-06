@@ -332,7 +332,7 @@ mod tests {
             fs::create_dir_all(&skin).unwrap();
             fs::write(skin.join("idle.webp"), []).unwrap();
         }
-        let library = SkinLibrary::scan(&root, None);
+        let library = SkinLibrary::scan(&root, None, None);
         let config = Config::default();
         let mut manager = TaskManager::default();
         manager.apply(task("first", TaskState::Grin), &config, &library);

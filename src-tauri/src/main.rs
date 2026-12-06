@@ -37,8 +37,11 @@ const SNAPSHOT_EVENT: &str = "mopet:snapshot";
 
 struct AppState {
     data_dir: PathBuf,
+    bundled_skins: Option<PathBuf>,
     dev_assets: Option<PathBuf>,
     platform: Box<dyn PlatformOps>,
+    #[cfg(target_os = "linux")]
+    instance_cleanup: Mutex<Option<platform::linux_instance::InstanceCleanup>>,
     runtime: Mutex<Runtime>,
 }
 
@@ -59,6 +62,7 @@ struct Snapshot {
     tasks: Vec<Task>,
     pets: Vec<Pet>,
     suppress_pets: bool,
+    autostart: bool,
     adapters: AdapterStatus,
 }
 
@@ -79,19 +83,20 @@ struct SourceStatus {
 }
 
 impl Runtime {
-    fn snapshot(&self) -> Snapshot {
+    fn snapshot(&self, autostart: bool) -> Snapshot {
         Snapshot {
             config: self.config.clone(),
             skins: self.skins.skins().to_vec(),
             tasks: self.tasks.tasks().cloned().collect(),
             pets: self.tasks.visible_pets(&self.config, &self.skins),
             suppress_pets: self.suppress_pets,
+            autostart,
             adapters: self.adapters.clone(),
         }
     }
 
-    fn publish(&self, app: &AppHandle) -> Result<(), String> {
-        app.emit(SNAPSHOT_EVENT, self.snapshot())
+    fn publish(&self, app: &AppHandle, autostart: bool) -> Result<(), String> {
+        app.emit(SNAPSHOT_EVENT, self.snapshot(autostart))
             .map_err(string_error)
     }
 
@@ -133,7 +138,8 @@ fn allow_skin_files(app: &AppHandle, skins: &SkinLibrary) -> Result<(), String> 
 
 #[tauri::command]
 fn get_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
-    Ok(state.runtime.lock().map_err(string_error)?.snapshot())
+    let autostart = state.platform.autostart_enabled();
+    Ok(state.runtime.lock().map_err(string_error)?.snapshot(autostart))
 }
 
 fn merge_patch(target: &mut Value, patch: Value) {
@@ -166,7 +172,7 @@ fn update_config(app: AppHandle, state: State<'_, AppState>, patch: Value) -> Re
         })?;
     }
     runtime.config = config;
-    runtime.publish(&app)
+    runtime.publish(&app, state.platform.autostart_enabled())
 }
 
 #[tauri::command]
@@ -183,7 +189,7 @@ fn swap_agents(
             .save(&state.data_dir.join("config.json"))
             .map_err(string_error)?;
         runtime.config = config;
-        runtime.publish(&app)?;
+        runtime.publish(&app, state.platform.autostart_enabled())?;
     }
     Ok(())
 }
@@ -197,9 +203,22 @@ fn swap_tasks(
 ) -> Result<(), String> {
     let mut runtime = state.runtime.lock().map_err(string_error)?;
     if runtime.tasks.swap_tasks(&from, &to) {
-        runtime.publish(&app)?;
+        runtime.publish(&app, state.platform.autostart_enabled())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+fn set_autostart(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<bool, String> {
+    state.platform.set_autostart(enabled)?;
+    let actual = state.platform.autostart_enabled();
+    let runtime = state.runtime.lock().map_err(string_error)?;
+    runtime.publish(&app, actual)?;
+    Ok(actual)
 }
 
 #[tauri::command]
@@ -367,7 +386,7 @@ fn dismiss_task(
     {
         runtime.tasks.dismiss(&task_id);
     }
-    runtime.publish(&app)
+    runtime.publish(&app, state.platform.autostart_enabled())
 }
 
 #[tauri::command]
@@ -397,7 +416,7 @@ fn mock_event(
         task_id,
         window_hint,
     })?;
-    runtime.publish(&app)
+    runtime.publish(&app, state.platform.autostart_enabled())
 }
 
 #[tauri::command]
@@ -423,11 +442,15 @@ fn add_skin(app: &AppHandle, agent_id: &str, path: &Path) -> Result<(), String> 
     let state = app.state::<AppState>();
     let user_skins = state.data_dir.join("skins");
     skins::import_skin(&user_skins, agent_id, path).map_err(string_error)?;
-    let library = SkinLibrary::scan(&user_skins, state.dev_assets.as_deref());
+    let library = SkinLibrary::scan(
+        &user_skins,
+        state.bundled_skins.as_deref(),
+        state.dev_assets.as_deref(),
+    );
     allow_skin_files(app, &library)?;
     let mut runtime = state.runtime.lock().map_err(string_error)?;
     runtime.skins = library;
-    runtime.publish(app)
+    runtime.publish(app, state.platform.autostart_enabled())
 }
 
 #[tauri::command]
@@ -437,7 +460,20 @@ fn open_console(app: AppHandle) -> Result<(), String> {
         .ok_or("控制台窗口不可用")?;
     window.unminimize().map_err(string_error)?;
     window.show().map_err(string_error)?;
-    window.set_focus().map_err(string_error)
+    window.set_focus().map_err(string_error)?;
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(runtime) = state.runtime.lock() {
+            let _ = runtime.publish(&app, state.platform.autostart_enabled());
+        }
+        let raise_app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            if let Some(state) = raise_app.try_state::<AppState>() {
+                state.platform.raise_own_window("总控制台");
+            }
+        });
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -532,7 +568,7 @@ fn start_adapters(app: AppHandle) {
         let state = http_app.state::<AppState>();
         if let Ok(mut runtime) = state.runtime.lock() {
             if runtime.apply_event(event) {
-                let _ = runtime.publish(&http_app);
+                let _ = runtime.publish(&http_app, state.platform.autostart_enabled());
             }
         };
     })
@@ -540,7 +576,7 @@ fn start_adapters(app: AppHandle) {
     .map(|address| format!("http://{address}"));
     if let Ok(mut runtime) = app.state::<AppState>().runtime.lock() {
         runtime.adapters.http_address = http_address;
-        let _ = runtime.publish(&app);
+        let _ = runtime.publish(&app, app.state::<AppState>().platform.autostart_enabled());
     }
     start_log_adapter(
         app.clone(),
@@ -600,7 +636,7 @@ fn start_log_adapter<S: LogSession + Send + 'static>(
                 changed |= runtime.apply_event(event);
             }
             if changed {
-                let _ = runtime.publish(&app);
+                let _ = runtime.publish(&app, state.platform.autostart_enabled());
             }
         }
         std::thread::sleep(Duration::from_millis(1600));
@@ -624,12 +660,24 @@ fn start_maintenance(app: AppHandle) {
         let expired = runtime.tasks.expire(state::now_ms(), timeout);
         if expired || runtime.suppress_pets != suppress {
             runtime.suppress_pets = suppress;
-            let _ = runtime.publish(&app);
+            let _ = runtime.publish(&app, state.platform.autostart_enabled());
         }
     });
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    let instance_guard = {
+        let data_dir = config::data_dir().expect("无法定位 MoPet 配置目录");
+        match platform::linux_instance::acquire_or_signal(&data_dir) {
+            Ok(platform::linux_instance::InstanceLock::Primary(guard)) => Some(guard),
+            Ok(platform::linux_instance::InstanceLock::Secondary) => return,
+            Err(error) => {
+                eprintln!("MoPet 单实例保护初始化失败：{error}");
+                None
+            }
+        }
+    };
     #[cfg(target_os = "linux")]
     {
         let session = std::env::var("XDG_SESSION_TYPE");
@@ -650,6 +698,7 @@ fn main() {
             update_config,
             swap_agents,
             swap_tasks,
+            set_autostart,
             set_dock,
             reset_quotes,
             set_input_regions,
@@ -661,17 +710,39 @@ fn main() {
             open_console,
             size_console
         ])
-        .setup(|app| {
+        .setup(move |app| {
             let data_dir = config::data_dir()?;
+            let bundled_skins = app
+                .path()
+                .resource_dir()
+                .ok()
+                .map(|dir| dir.join("skins"));
             let dev_assets = cfg!(debug_assertions)
                 .then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets"));
             let config = Config::load(&data_dir.join("config.json"))?;
-            let skins = SkinLibrary::scan(&data_dir.join("skins"), dev_assets.as_deref());
+            let skins = SkinLibrary::scan(
+                &data_dir.join("skins"),
+                bundled_skins.as_deref(),
+                dev_assets.as_deref(),
+            );
             allow_skin_files(app.handle(), &skins)?;
+            #[cfg(target_os = "linux")]
+            let instance_cleanup = instance_guard.map(|guard| {
+                let wake_handle = app.handle().clone();
+                guard.spawn_wake_listener(move || {
+                    let app_handle = wake_handle.clone();
+                    let _ = wake_handle.run_on_main_thread(move || {
+                        let _ = open_console(app_handle);
+                    });
+                })
+            });
             app.manage(AppState {
                 data_dir,
+                bundled_skins,
                 dev_assets,
                 platform: platform::current(),
+                #[cfg(target_os = "linux")]
+                instance_cleanup: Mutex::new(instance_cleanup),
                 runtime: Mutex::new(Runtime {
                     config,
                     skins,
@@ -698,6 +769,18 @@ fn main() {
             start_maintenance(app.handle().clone());
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("MoPet 无法启动");
+        .build(tauri::generate_context!())
+        .expect("MoPet 无法启动")
+        .run(|app_handle, event| {
+            #[cfg(target_os = "linux")]
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app_handle.try_state::<AppState>() {
+                    if let Ok(mut cleanup) = state.instance_cleanup.lock() {
+                        cleanup.take();
+                    }
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = (app_handle, event);
+        });
 }

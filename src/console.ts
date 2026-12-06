@@ -143,7 +143,7 @@ function sourceLabel(source: string) {
   return source;
 }
 
-function renderDock({ dock }: Config) {
+function renderDock({ dock }: Config, autostart: boolean) {
   const edges = [
     ['top', 'top', '上边缘 · 横排'],
     ['bottom', 'bottom', '下居中 · 横排'],
@@ -170,6 +170,7 @@ function renderDock({ dock }: Config) {
       ${settingRow('待机呼吸微动', toggle('待机呼吸微动', 'dock.breathe', dock.breathe))}
       ${settingRow('吸附左边缘时自动镜像朝向内侧', toggle('左侧自动镜像', 'dock.mirrorLeft', dock.mirrorLeft))}
       ${settingRow('全屏应用自动隐身', toggle('全屏应用自动隐身', 'dock.hideFullscreen', dock.hideFullscreen))}
+      ${settingRow('开机自动启动', toggle('开机自动启动', 'autostart', autostart), '登录桌面后自动启动 MoPet')}
     </article>`;
 }
 
@@ -282,7 +283,7 @@ function render(force = false) {
   document.documentElement.dataset.theme = config.dock.theme;
   const sectionState = {
     agents: [config.agents, config.agentOrder, config.autoRetireSec, config.maxPets, tasks, skins],
-    dock: [config.dock],
+    dock: [config.dock, snapshot.autostart],
     behavior: [config.behavior, quoteAgent, config.agents[quoteAgent].quotes],
     adapters: [cliAgent, config.agents[cliAgent], config.mockEnabled, snapshot.adapters,
       tasks.filter((task) => task.taskId.startsWith('mock-')).map((task) => task.taskId)],
@@ -294,7 +295,7 @@ function render(force = false) {
   root.setAttribute('aria-label', tabs[activeTab]);
   root.innerHTML = {
     agents: () => renderAgentCards(snapshot!),
-    dock: () => renderDock(config),
+    dock: () => renderDock(config, snapshot!.autostart),
     behavior: () => renderBehavior(config),
     adapters: () => renderAdapters(snapshot!),
   }[activeTab]();
@@ -329,7 +330,8 @@ async function changeSetting(button: HTMLButtonElement) {
     await request('swap_agents', { from: orderFrom, to: orderTo });
   } else if (key) {
     const enabled = button.getAttribute('aria-checked') !== 'true';
-    if (key.startsWith('agent.')) await agentPatch(key.slice(6) as AgentId, { enabled });
+    if (key === 'autostart') await request<boolean>('set_autostart', { enabled });
+    else if (key.startsWith('agent.')) await agentPatch(key.slice(6) as AgentId, { enabled });
     else await saveKey(key, enabled);
   } else if (segment && value !== undefined) {
     await saveKey(segment, segment === 'dock.theme' ? value : Number(value));
