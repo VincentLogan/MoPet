@@ -3,6 +3,7 @@
 mod adapters;
 mod config;
 mod platform;
+mod server;
 mod skins;
 mod state;
 
@@ -22,6 +23,8 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 use adapters::{
+    antigravity, codex,
+    logs::{LogAdapter, LogStatus},
     mock::{MockAction, MockAdapter, MockRequest},
     AdapterEvent, AgentAdapter,
 };
@@ -45,6 +48,7 @@ struct Runtime {
     tasks: TaskManager,
     mock: MockAdapter,
     suppress_pets: bool,
+    adapters: AdapterStatus,
 }
 
 #[derive(Clone, Serialize)]
@@ -55,6 +59,21 @@ struct Snapshot {
     tasks: Vec<Task>,
     pets: Vec<Pet>,
     suppress_pets: bool,
+    adapters: AdapterStatus,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AdapterStatus {
+    antigravity: SourceStatus,
+    codex: SourceStatus,
+    http_address: Option<String>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize)]
+struct SourceStatus {
+    status: LogStatus,
+    active: usize,
 }
 
 impl Runtime {
@@ -65,6 +84,7 @@ impl Runtime {
             tasks: self.tasks.tasks().cloned().collect(),
             pets: self.tasks.visible_pets(&self.config, &self.skins),
             suppress_pets: self.suppress_pets,
+            adapters: self.adapters.clone(),
         }
     }
 
@@ -73,17 +93,17 @@ impl Runtime {
             .map_err(string_error)
     }
 
+    fn apply_event(&mut self, event: AdapterEvent) -> bool {
+        match event {
+            AdapterEvent::Upsert(task) => self.tasks.apply(*task, &self.config, &self.skins),
+            AdapterEvent::Remove(id) => self.tasks.remove(&id),
+        }
+    }
+
     fn submit_mock(&mut self, request: MockRequest) -> Result<(), String> {
         self.mock.submit(request, &self.tasks)?;
         while let Some(event) = self.mock.next_event() {
-            match event {
-                AdapterEvent::Upsert(task) => {
-                    self.tasks.apply(*task, &self.config, &self.skins);
-                }
-                AdapterEvent::Remove(task_id) => {
-                    self.tasks.remove(&task_id);
-                }
-            }
+            self.apply_event(event);
         }
         Ok(())
     }
@@ -277,12 +297,18 @@ async fn focus_task(app: AppHandle, task_id: String) -> Result<FocusResult, Stri
         let state = app.state::<AppState>();
         let hint = {
             let runtime = state.runtime.lock().map_err(string_error)?;
-            runtime
-                .tasks
-                .get(&task_id)
-                .and_then(|task| task.window_hint.clone())
+            let Some(task) = runtime.tasks.get(&task_id) else {
+                return Ok(FocusResult::unavailable("任务已结束或已移除。"));
+            };
+            let mut hint = task.window_hint.clone().unwrap_or_default();
+            hint.project_name = Some(task.project_name.clone());
+            if let Some(agent) = runtime.config.agents.get(&task.agent_id) {
+                hint.terminal_match = Some(agent.terminal_match.clone());
+                hint.launch_command = Some(agent.launch_command.clone());
+            }
+            hint
         };
-        Ok(state.platform.focus_window(&hint.unwrap_or_default()))
+        Ok(state.platform.focus_window(&hint))
     })
     .await
     .map_err(string_error)?
@@ -443,6 +469,79 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+fn start_adapters(app: AppHandle) {
+    let home = std::env::var_os(if cfg!(target_os = "windows") {
+        "USERPROFILE"
+    } else {
+        "HOME"
+    })
+    .map(PathBuf::from)
+    .unwrap_or_default();
+    let now = state::now_ms();
+    let mut antigravity = LogAdapter::<antigravity::Antigravity>::new(
+        adapters::logs::root_from("MOPET_ANTIGRAVITY_DIR", &home, ".gemini/antigravity/brain"),
+        antigravity::locate,
+        now,
+    );
+    let mut codex = LogAdapter::<codex::Codex>::new(
+        adapters::logs::root_from("MOPET_CODEX_DIR", &home, ".codex/sessions"),
+        codex::locate,
+        now,
+    );
+    let http_app = app.clone();
+    let http_address = server::start(move |event| {
+        let state = http_app.state::<AppState>();
+        if let Ok(mut runtime) = state.runtime.lock() {
+            if runtime.apply_event(event) {
+                let _ = runtime.publish(&http_app);
+            }
+        };
+    })
+    .ok()
+    .map(|address| format!("http://{address}"));
+    if let Ok(mut runtime) = app.state::<AppState>().runtime.lock() {
+        runtime.adapters.http_address.clone_from(&http_address);
+    }
+    std::thread::spawn(move || loop {
+        let now = state::now_ms();
+        let events = antigravity.poll(now, |_| {});
+        let codex_events = codex.poll(now, |tasks| {
+            #[cfg(target_os = "linux")]
+            if tasks.iter().any(|(_, task)| task.source == "cli") {
+                platform::process::bind_codex(tasks);
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = tasks;
+        });
+        let adapters = AdapterStatus {
+            antigravity: SourceStatus {
+                status: antigravity.status,
+                active: antigravity.active_count(),
+            },
+            codex: SourceStatus {
+                status: codex.status,
+                active: codex.active_count(),
+            },
+            http_address: http_address.clone(),
+        };
+        {
+            let state = app.state::<AppState>();
+            let Ok(mut runtime) = state.runtime.lock() else {
+                break;
+            };
+            let mut changed = runtime.adapters != adapters;
+            runtime.adapters = adapters;
+            for event in events.into_iter().chain(codex_events) {
+                changed |= runtime.apply_event(event);
+            }
+            if changed {
+                let _ = runtime.publish(&app);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1600));
+    });
+}
+
 fn start_maintenance(app: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(750));
@@ -500,6 +599,7 @@ fn main() {
                     tasks: TaskManager::default(),
                     mock: MockAdapter::default(),
                     suppress_pets: false,
+                    adapters: AdapterStatus::default(),
                 }),
             });
             setup_tray(app.handle())?;
@@ -515,6 +615,7 @@ fn main() {
             if let Some(overlay) = app.get_webview_window("overlay") {
                 configure_overlay(&overlay)?;
             }
+            start_adapters(app.handle().clone());
             start_maintenance(app.handle().clone());
             Ok(())
         })

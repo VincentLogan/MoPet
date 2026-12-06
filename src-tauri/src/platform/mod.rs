@@ -4,16 +4,24 @@ use serde::{Deserialize, Serialize};
 mod linux_x11;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "linux")]
+pub mod process;
 #[cfg(target_os = "windows")]
 mod windows;
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct WindowHint {
     pub pid: Option<u32>,
     pub title: Option<String>,
     pub workspace_path: Option<String>,
     pub terminal_mux: Option<String>,
+    #[serde(skip)]
+    pub terminal_match: Option<String>,
+    #[serde(skip)]
+    pub launch_command: Option<String>,
+    #[serde(skip)]
+    pub project_name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -34,6 +42,16 @@ impl FocusResult {
 pub trait PlatformOps: Send + Sync {
     fn focus_window(&self, hint: &WindowHint) -> FocusResult;
     fn fullscreen_active(&self) -> bool {
+        false
+    }
+}
+
+pub fn process_alive(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    return process::alive(pid);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
         false
     }
 }

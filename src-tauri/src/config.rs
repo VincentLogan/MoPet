@@ -84,7 +84,7 @@ impl Default for Config {
             behavior: BehaviorConfig::default(),
             max_pets: 4,
             auto_retire_sec: 0,
-            mock_enabled: true,
+            mock_enabled: false,
         }
     }
 }

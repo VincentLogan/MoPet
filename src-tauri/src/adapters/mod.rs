@@ -1,5 +1,8 @@
 use crate::state::Task;
 
+pub mod antigravity;
+pub mod codex;
+pub mod logs;
 pub mod mock;
 
 pub enum AdapterEvent {

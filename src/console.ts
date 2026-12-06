@@ -206,16 +206,22 @@ function renderBehavior({ behavior, agents: agentSettings }: Config) {
     </article>`;
 }
 
-function renderAdapters({ config, tasks }: AppSnapshot) {
+const adapterLabels = {
+  starting: '启动中', watching: '监听中', missing: '未找到会话目录', unavailable: '读取失败',
+};
+
+function renderAdapters({ config, tasks: allTasks, adapters }: AppSnapshot) {
   const settings = config.agents[cliAgent];
+  const tasks = allTasks.filter((task) => task.taskId.startsWith('mock-'));
   const selectedTask = tasks.find((task) => task.taskId === mockForm.taskId) ?? tasks[0];
   mockForm.taskId = selectedTask?.taskId ?? '';
+  const badge = (source: typeof adapters.codex) => `<span class="phase-pill">${adapterLabels[source.status]}</span>`;
   return `
     <h2 class="section-title">Linux X11 与终端 CLI</h2>
     <article class="panel-card">
-      ${settingRow('Antigravity 本地状态适配器', '<span class="phase-pill">待接入</span>', 'R002 接入真实状态')}
-      ${settingRow('Codex Desktop 与终端 CLI', '<span class="phase-pill">待接入</span>', 'R002 接入真实状态和终端定位')}
-      ${settingRow('本地事件接收口', '<span class="phase-pill">待接入</span>')}
+      ${settingRow('Antigravity 本地状态适配器', badge(adapters.antigravity), `${adapters.antigravity.active} 个活跃会话`)}
+      ${settingRow('Codex Desktop 与终端 CLI', badge(adapters.codex), `${adapters.codex.active} 个活跃会话`)}
+      ${settingRow('本地事件接收口', `<span class="mono-val">${escapeText(adapters.httpAddress ?? '未启动')}</span>`)}
     </article>
     <h2 class="section-title">窗口匹配偏好</h2>
     <article class="panel-card">
@@ -231,7 +237,7 @@ function renderAdapters({ config, tasks }: AppSnapshot) {
         </label>
         <div class="inline-actions">
           <button type="submit" class="action-btn">保存偏好</button>
-          <span class="setting-hint">启动命令供真实适配器接入时使用</span>
+          <span class="setting-hint">任务卡找不到对应窗口时使用启动命令</span>
         </div>
       </form>
     </article>
@@ -276,7 +282,8 @@ function render(force = false) {
     agents: [config.agents, config.agentOrder, config.autoRetireSec, config.maxPets, tasks, skins],
     dock: [config.dock],
     behavior: [config.behavior, quoteAgent, config.agents[quoteAgent].quotes],
-    adapters: [cliAgent, config.agents[cliAgent], config.mockEnabled, tasks.map((task) => task.taskId)],
+    adapters: [cliAgent, config.agents[cliAgent], config.mockEnabled, snapshot.adapters,
+      tasks.filter((task) => task.taskId.startsWith('mock-')).map((task) => task.taskId)],
   };
   const key = JSON.stringify([activeTab, sectionState[activeTab]]);
   if (key === renderedKey && !force) return;

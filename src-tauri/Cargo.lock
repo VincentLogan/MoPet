@@ -1938,12 +1938,15 @@ dependencies = [
 name = "mopet"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "gtk",
+ "httparse",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "walkdir",
 ]
 
 [[package]]

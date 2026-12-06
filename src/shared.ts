@@ -94,6 +94,16 @@ export interface AppSnapshot {
   pets: Pet[];
   tasks: Task[];
   suppressPets: boolean;
+  adapters: {
+    antigravity: SourceStatus;
+    codex: SourceStatus;
+    httpAddress: string | null;
+  };
+}
+
+export interface SourceStatus {
+  status: 'starting' | 'watching' | 'missing' | 'unavailable';
+  active: number;
 }
 
 export function getSnapshot(): Promise<AppSnapshot> {

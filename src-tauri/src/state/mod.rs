@@ -14,7 +14,7 @@ pub enum TaskState {
     Grin,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
     pub task_id: String,
@@ -60,6 +60,7 @@ struct Entry {
 #[derive(Default)]
 pub struct TaskManager {
     entries: Vec<Entry>,
+    dismissed: BTreeMap<String, u64>,
 }
 
 impl TaskManager {
@@ -75,12 +76,23 @@ impl TaskManager {
         if task.task_id.is_empty() || !AGENTS.contains(&task.agent_id.as_str()) {
             return false;
         }
+        if self
+            .dismissed
+            .get(&task.task_id)
+            .is_some_and(|started| *started >= task.started_at)
+        {
+            return false;
+        }
         if let Some(entry) = self
             .entries
             .iter_mut()
             .find(|entry| entry.task.task_id == task.task_id)
         {
-            if entry.task.agent_id != task.agent_id || entry.task.updated_at > task.updated_at {
+            if entry.task.agent_id != task.agent_id
+                || entry.task.started_at > task.started_at
+                || entry.task.updated_at > task.updated_at
+                || entry.task == task
+            {
                 return false;
             }
             entry.task = task;
@@ -111,13 +123,15 @@ impl TaskManager {
     }
 
     pub fn dismiss(&mut self, task_id: &str) -> bool {
-        if self
+        let Some(started) = self
             .get(task_id)
-            .is_some_and(|task| task.state == TaskState::Grin)
-        {
-            return self.remove(task_id);
-        }
-        false
+            .filter(|task| task.state == TaskState::Grin)
+            .map(|task| task.started_at)
+        else {
+            return false;
+        };
+        self.dismissed.insert(task_id.to_owned(), started);
+        self.remove(task_id)
     }
 
     pub fn remove(&mut self, task_id: &str) -> bool {
@@ -148,9 +162,15 @@ impl TaskManager {
             return false;
         }
         let len = self.entries.len();
+        let dismissed = &mut self.dismissed;
         self.entries.retain(|entry| {
-            entry.task.state != TaskState::Grin
-                || now.saturating_sub(entry.task.updated_at) < auto_retire_sec.saturating_mul(1000)
+            let expired = entry.task.state == TaskState::Grin
+                && now.saturating_sub(entry.task.updated_at)
+                    >= auto_retire_sec.saturating_mul(1000);
+            if expired {
+                dismissed.insert(entry.task.task_id.clone(), entry.task.started_at);
+            }
+            !expired
         });
         self.entries.len() != len
     }
