@@ -64,13 +64,29 @@ impl LogSession for Antigravity {
             let metadata = tag(content, "ADDITIONAL_METADATA").unwrap_or_default();
             let workspace = ["workspace_path", "cwd", "project_path"]
                 .into_iter()
-                .find_map(|key| row[key].as_str())
-                .or_else(|| tag(metadata, "WORKSPACE_PATH"))
-                .map(|path| path.trim().to_owned());
+                .filter_map(|key| row[key].as_str())
+                .map(str::trim)
+                .find(|path| !path.is_empty())
+                .or_else(|| {
+                    tag(content, "WORKSPACE_PATH")
+                        .map(str::trim)
+                        .filter(|path| !path.is_empty())
+                })
+                .or_else(|| metadata_workspace(metadata));
             let project = workspace
-                .as_deref()
                 .and_then(workspace_name)
-                .or_else(|| row["project_name"].as_str().map(|name| preview(name, 64)));
+                .or_else(|| {
+                    row["project_name"]
+                        .as_str()
+                        .map(|name| preview(name, 64))
+                        .filter(|name| !name.is_empty())
+                })
+                .or_else(|| {
+                    let name = tag(metadata, "WORKSPACE_NAME")
+                        .or_else(|| tag(metadata, "PROJECT_NAME"))?;
+                    workspace_name(name.trim())
+                })
+                .or_else(|| mentioned_project(metadata).or_else(|| mentioned_project(request)));
             self.clock.reset();
             self.task = Some(Task {
                 task_id: format!("ag:{id}"),
@@ -88,8 +104,7 @@ impl LogSession for Antigravity {
                 context_pct: None,
                 updated_at: time,
                 window_hint: Some(WindowHint {
-                    title: Some("Antigravity".into()),
-                    workspace_path: workspace,
+                    workspace_path: workspace.map(str::to_owned),
                     ..Default::default()
                 }),
             });
@@ -179,4 +194,84 @@ fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
             .split_once(&format!("</{name}>"))?
             .0,
     )
+}
+
+fn metadata_workspace(metadata: &str) -> Option<&str> {
+    metadata.lines().find_map(|line| {
+        let line = line.trim().trim_start_matches(['-', '*']).trim();
+        let candidate = line
+            .split_once(':')
+            .filter(|(label, _)| {
+                matches!(
+                    label.trim().to_ascii_lowercase().as_str(),
+                    "workspace" | "workspace path" | "workspace_path" | "cwd" | "project path"
+                )
+            })
+            .map_or(line, |(_, path)| path);
+        let path = candidate.trim().trim_matches(['`', '"']);
+        Path::new(path).is_absolute().then_some(path)
+    })
+}
+
+fn mentioned_project(text: &str) -> Option<String> {
+    text.split("@[")
+        .skip(1)
+        .find_map(|mention| {
+            let (name, _) = mention.split_once(']')?;
+            let path = Path::new(name.trim());
+            if path.is_absolute() {
+                let directory = if path.extension().is_some() {
+                    path.parent()?
+                } else {
+                    path
+                };
+                workspace_name(directory.to_str()?)
+            } else if let Some((project, _)) = name.split_once('/') {
+                (project != "." && project != "..").then(|| preview(project.trim(), 64))
+            } else if path.extension().is_none() {
+                workspace_name(name.trim())
+            } else {
+                None
+            }
+        })
+        .filter(|name| !name.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_workspace_paths_and_project_mentions() {
+        assert_eq!(
+            metadata_workspace("Workspace Path: `/home/user/My Project`\nModel: Gemini"),
+            Some("/home/user/My Project")
+        );
+        assert_eq!(
+            metadata_workspace("Current Workspace:\n- /home/user/MoPet"),
+            Some("/home/user/MoPet")
+        );
+        assert_eq!(
+            mentioned_project("修复 @[MoPet] 里的动画").as_deref(),
+            Some("MoPet")
+        );
+        assert_eq!(
+            mentioned_project("@[/tmp/MoPet/README.md]").as_deref(),
+            Some("MoPet")
+        );
+        assert_eq!(mentioned_project("@[README.md]"), None);
+
+        let mut adapter = Antigravity::default();
+        let path = Path::new("/brain/id/.system_generated/logs/transcript.jsonl");
+        adapter.record(&serde_json::json!({
+            "type": "USER_INPUT", "source": "USER_EXPLICIT",
+            "content": "<USER_REQUEST>调整窗口</USER_REQUEST><ADDITIONAL_METADATA>Workspace: /tmp/Project Name</ADDITIONAL_METADATA>"
+        }), path, 1);
+        let task = adapter.task().unwrap();
+        assert_eq!(task.project_name, "Project Name");
+        assert_eq!(
+            task.window_hint.unwrap().workspace_path.as_deref(),
+            Some("/tmp/Project Name")
+        );
+    }
 }

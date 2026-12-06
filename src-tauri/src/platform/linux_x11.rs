@@ -1,4 +1,6 @@
 use std::{
+    collections::HashMap,
+    fs,
     path::Path,
     process::{Command, Output, Stdio},
     thread,
@@ -6,6 +8,7 @@ use std::{
 };
 
 use super::{
+    linux_launch::{self, Client},
     process::{self, Mux},
     FocusResult, PlatformOps, WindowHint,
 };
@@ -16,6 +19,7 @@ struct Window {
     id: String,
     pid: u32,
     title: String,
+    class: String,
 }
 
 fn command(program: &str, args: &[&str]) -> Result<Output, String> {
@@ -37,6 +41,7 @@ fn parse_window(line: &str) -> Option<Window> {
     // wmctrl -lp uses four fields before the title, which can contain spaces.
     let mut fields = line.split_whitespace();
     let id = fields.next()?.to_owned();
+    xid(&id)?;
     fields.next()?;
     let pid = fields.next()?.parse().ok()?;
     fields.next()?;
@@ -44,6 +49,143 @@ fn parse_window(line: &str) -> Option<Window> {
         id,
         pid,
         title: fields.collect::<Vec<_>>().join(" "),
+        class: String::new(),
+    })
+}
+
+fn parse_class(output: &str) -> Option<&str> {
+    // Preserve both ICCCM strings, including spaces in the Chromium app instance.
+    output.lines().find_map(|line| {
+        let (property, value) = line.split_once(" = ")?;
+        matches!(property, "WM_CLASS(STRING)" | "WM_CLASS").then_some(value)
+    })
+}
+
+fn identity_matches(value: &str, identities: &[&str]) -> bool {
+    value
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .any(|word| identities.iter().any(|id| word.eq_ignore_ascii_case(id)))
+}
+
+#[derive(Default)]
+struct ProcessIdentity {
+    comm: String,
+    executable: String,
+}
+
+impl ProcessIdentity {
+    fn read(pid: u32) -> Self {
+        let comm = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+        let command = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        Self::from_command(comm, &command)
+    }
+
+    fn from_command(comm: String, command: &[u8]) -> Self {
+        // Only the executable identifies the app. Arguments can be workspace paths or prompt text.
+        let executable = command
+            .split(|&byte| byte == 0)
+            .next()
+            .and_then(|arg| std::str::from_utf8(arg).ok())
+            .and_then(|arg| Path::new(arg).file_name())
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        Self { comm, executable }
+    }
+
+    fn matches(&self, identities: &[&str]) -> bool {
+        identity_matches(&self.comm, identities) || identity_matches(&self.executable, identities)
+    }
+}
+
+const BROWSERS: &[&str] = &[
+    "chrome",
+    "chromium",
+    "firefox",
+    "firefoxdeveloperedition",
+    "brave",
+    "edge",
+    "msedge",
+    "opera",
+    "vivaldi",
+    "librewolf",
+    "waterfox",
+    "zen",
+    "crx",
+];
+
+fn match_desktop<'a>(
+    windows: &'a [Window],
+    hint: &WindowHint,
+    client: &Client,
+    identities: &HashMap<u32, ProcessIdentity>,
+    stacking: &[u64],
+) -> Option<&'a Window> {
+    let matches = |window: &Window, keyword: &str| {
+        let keyword = keyword.trim();
+        !keyword.is_empty()
+            && window
+                .title
+                .to_lowercase()
+                .contains(&keyword.to_lowercase())
+    };
+    let preferred = |window: &Window| {
+        hint.terminal_match
+            .as_deref()
+            .is_some_and(|keyword| matches(window, keyword))
+    };
+    let recognized = |window: &Window| {
+        let process = identities.get(&window.pid);
+        let browser = identity_matches(&window.class, BROWSERS)
+            || (window.class.is_empty()
+                && process.is_some_and(|process| process.matches(BROWSERS)));
+        !browser
+            && (identity_matches(&window.class, client.identities)
+                || process.is_some_and(|process| process.matches(client.identities)))
+    };
+    let mut candidates: Vec<_> = windows
+        .iter()
+        .filter(|window| {
+            window.pid != std::process::id() && (preferred(window) || recognized(window))
+        })
+        .collect();
+    let mut narrow = |filter: &dyn Fn(&Window) -> bool| {
+        if candidates.iter().any(|window| filter(window)) {
+            candidates.retain(|window| filter(window));
+        }
+    };
+    let title = hint
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty());
+    if let Some(title) = title {
+        narrow(&|window| window.title.eq_ignore_ascii_case(title));
+        narrow(&|window| matches(window, title));
+    }
+    let project = hint
+        .workspace_path
+        .as_deref()
+        .and_then(|path| Path::new(path).file_name())
+        .and_then(|name| name.to_str());
+    for name in [project, hint.project_name.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        if !client
+            .identities
+            .iter()
+            .any(|id| name.eq_ignore_ascii_case(id))
+        {
+            narrow(&|window| matches(window, name));
+        }
+    }
+    narrow(&preferred);
+    if let Some(pid) = hint.pid {
+        narrow(&|window| window.pid == pid);
+    }
+    candidates.into_iter().max_by_key(|window| {
+        xid(&window.id).and_then(|id| stacking.iter().position(|&value| value == id))
     })
 }
 
@@ -196,31 +338,6 @@ fn focus_mux(mux: &Mux) {
     }
 }
 
-fn launch(hint: &WindowHint) -> FocusResult {
-    let Some(line) = hint
-        .launch_command
-        .as_deref()
-        .filter(|line| !line.trim().is_empty())
-    else {
-        return FocusResult::unavailable("找不到对应的 X11 窗口。可在控制台补充窗口标题关键字。");
-    };
-    match Command::new("sh")
-        .args(["-c", line])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(mut child) => {
-            thread::spawn(move || {
-                let _ = child.wait();
-            });
-            FocusResult::unavailable("已发起配置的启动命令。窗口出现后可再次点击任务卡。")
-        }
-        Err(error) => FocusResult::unavailable(format!("启动命令无法运行（{error}）")),
-    }
-}
-
 fn active_window() -> Option<String> {
     let output = command("xprop", &["-root", "_NET_ACTIVE_WINDOW"]).ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
@@ -232,58 +349,127 @@ fn xid(id: &str) -> Option<u64> {
     u64::from_str_radix(id.strip_prefix("0x")?, 16).ok()
 }
 
+fn stacking_order() -> Vec<u64> {
+    let Ok(output) = command("xprop", &["-root", "_NET_CLIENT_LIST_STACKING"]) else {
+        return vec![];
+    };
+    String::from_utf8_lossy(&output.stdout)
+        .split(|ch: char| ch.is_whitespace() || ch == ',')
+        .filter_map(xid)
+        .collect()
+}
+
+fn wait_for_focus(id: &str, attempts: u32) -> bool {
+    let Some(id) = xid(id) else { return false };
+    for _ in 0..attempts {
+        if active_window().as_deref().and_then(xid) == Some(id) {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    false
+}
+
+fn activate_with_xdotool(id: &str) -> bool {
+    let Ok(mut child) = Command::new("xdotool")
+        .args(["windowactivate", "--sync", id])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    // --sync alone can wait forever if the WM refuses the activation request.
+    let focused = wait_for_focus(id, 20);
+    if child.try_wait().ok().flatten().is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    focused
+}
+
 impl PlatformOps for LinuxX11 {
     fn focus_window(&self, hint: &WindowHint) -> FocusResult {
-        let windows = match command("wmctrl", &["-lp"]) {
+        let mut windows = match command("wmctrl", &["-lp"]) {
             Ok(output) => String::from_utf8_lossy(&output.stdout)
                 .lines()
                 .filter_map(parse_window)
                 .collect::<Vec<_>>(),
             Err(error) => return FocusResult::unavailable(error),
         };
+        let client = linux_launch::client(hint.agent_id.as_deref());
         let ancestry = hint.pid.map(process::ancestors).unwrap_or_default();
         let mux = hint.pid.and_then(process::mux);
-        let mut matched = match_window(&windows, hint, &ancestry);
-        if let Some(Mux::Tmux { socket, pane }) = &mux {
-            let chains = tmux_clients(socket, pane)
-                .into_iter()
-                .map(process::ancestors);
-            let mut clients: Vec<_> = chains
-                .filter_map(|chain| match_window(&windows, hint, &chain).ok())
-                .collect();
-            clients.sort_by(|a, b| a.id.cmp(&b.id));
-            clients.dedup_by(|a, b| a.id == b.id);
-            matched = match clients.as_slice() {
-                [window] => Ok(window),
-                [] => matched,
-                _ => Err(MatchError::Ambiguous),
-            };
-        }
+        let matched = if let Some(client) = client.as_ref().filter(|_| !hint.cli && mux.is_none()) {
+            let mut identities = HashMap::new();
+            for window in &mut windows {
+                window.class = command("xprop", &["-id", &window.id, "WM_CLASS"])
+                    .ok()
+                    .and_then(|output| {
+                        parse_class(&String::from_utf8_lossy(&output.stdout)).map(str::to_owned)
+                    })
+                    .unwrap_or_default();
+                identities
+                    .entry(window.pid)
+                    .or_insert_with(|| ProcessIdentity::read(window.pid));
+            }
+            match_desktop(&windows, hint, client, &identities, &stacking_order())
+                .or_else(|| {
+                    let window = match_window(&windows, hint, &ancestry).ok()?;
+                    (ancestry.contains(&window.pid)
+                        && !identity_matches(&window.class, BROWSERS)
+                        && !identities
+                            .get(&window.pid)
+                            .is_some_and(|process| process.matches(BROWSERS)))
+                    .then_some(window)
+                })
+                .ok_or(MatchError::Missing)
+        } else {
+            let matched = match_window(&windows, hint, &ancestry);
+            if let Some(Mux::Tmux { socket, pane }) = &mux {
+                let chains = tmux_clients(socket, pane)
+                    .into_iter()
+                    .map(process::ancestors);
+                let mut clients: Vec<_> = chains
+                    .filter_map(|chain| match_window(&windows, hint, &chain).ok())
+                    .collect();
+                clients.sort_by(|a, b| a.id.cmp(&b.id));
+                clients.dedup_by(|a, b| a.id == b.id);
+                match clients.as_slice() {
+                    [window] => Ok(*window),
+                    [] => matched,
+                    _ => Err(MatchError::Ambiguous),
+                }
+            } else {
+                matched
+            }
+        };
         let target = match matched {
             Ok(window) => window,
-            Err(MatchError::Missing) => return launch(hint),
+            Err(MatchError::Missing) => return linux_launch::launch(hint, client.as_ref()),
             Err(MatchError::Ambiguous) => {
                 return FocusResult::unavailable(
                     "匹配到多个 X11 窗口。请补充项目名或更具体的窗口标题关键字。",
                 )
             }
         };
-        if let Err(error) = command("wmctrl", &["-ia", &target.id]) {
-            return FocusResult::unavailable(error);
-        }
-        for _ in 0..10 {
-            if active_window().as_deref().and_then(xid) == xid(&target.id) {
-                if let Some(mux) = &mux {
-                    focus_mux(mux);
-                }
-                return FocusResult {
-                    focused: true,
-                    message: "已切换到目标窗口".into(),
-                };
+        let initial = command("wmctrl", &["-ia", &target.id]);
+        if (initial.is_ok() && wait_for_focus(&target.id, 10)) || activate_with_xdotool(&target.id)
+        {
+            if let Some(mux) = &mux {
+                focus_mux(mux);
             }
-            thread::sleep(Duration::from_millis(30));
+            return FocusResult {
+                focused: true,
+                launched: false,
+                message: "已切换到目标窗口".into(),
+            };
         }
-        FocusResult::unavailable("窗口管理器未将目标窗口切到前台。")
+        FocusResult::unavailable(
+            initial
+                .err()
+                .unwrap_or_else(|| "窗口管理器未将目标窗口切到前台。".into()),
+        )
     }
 
     fn fullscreen_active(&self) -> bool {
@@ -298,6 +484,107 @@ impl PlatformOps for LinuxX11 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matches_class_with_spaces_and_process_identity_but_excludes_browsers() {
+        let mut windows: Vec<_> = [
+            "0x02600004 0 4718 host Vincent ChatGPT",
+            "0x02000002 0 1234 host Workspace Example",
+            "0x02000003 0 5678 host ChatGPT -- Chromium",
+            "0x02000004 0 9012 host Browser with /tmp/Codex open",
+        ]
+        .into_iter()
+        .filter_map(parse_window)
+        .collect();
+        let class = r#"WM_CLASS(STRING) = "chatgpt (/home/vincent/.config/Codex)", "Chatgpt""#;
+        windows[0].class = parse_class(class).unwrap().into();
+        assert!(windows[0]
+            .class
+            .contains("chatgpt (/home/vincent/.config/Codex)"));
+        windows[2].class = r#""google-chrome", "Google-chrome""#.into();
+        let processes = HashMap::from([
+            (
+                1234,
+                ProcessIdentity::from_command("electron".into(), b"/tmp/Antigravity\0--test"),
+            ),
+            (
+                9012,
+                ProcessIdentity::from_command("electron".into(), b"/tmp/other\0/tmp/Codex"),
+            ),
+        ]);
+        let codex = linux_launch::client(Some("codex")).unwrap();
+        let gravity = linux_launch::client(Some("antigravity")).unwrap();
+        let mut hint = WindowHint {
+            title: Some("ChatGPT -- Chromium".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            match_desktop(&windows, &hint, &codex, &processes, &[])
+                .unwrap()
+                .id,
+            windows[0].id
+        );
+        assert!(match_desktop(&windows[1..], &hint, &codex, &processes, &[]).is_none());
+        assert_eq!(
+            match_desktop(&windows, &hint, &gravity, &processes, &[])
+                .unwrap()
+                .id,
+            windows[1].id
+        );
+        hint.terminal_match = Some("Chromium".into());
+        assert_eq!(
+            match_desktop(&windows, &hint, &codex, &processes, &[])
+                .unwrap()
+                .id,
+            windows[2].id
+        );
+        assert!(ProcessIdentity {
+            comm: "aNtIgRaViTy\n".into(),
+            ..Default::default()
+        }
+        .matches(gravity.identities));
+    }
+
+    #[test]
+    fn disambiguates_desktop_by_task_project_preference_then_stacking() {
+        let mut windows: Vec<_> = [
+            "0x1001 0 111 host Review this request",
+            "0x1002 0 111 host Other workspace MoPet",
+            "0x1003 0 111 host My alternate window",
+        ]
+        .into_iter()
+        .filter_map(parse_window)
+        .collect();
+        for window in &mut windows {
+            window.class = "antigravity.Antigravity".into();
+        }
+        let client = linux_launch::client(Some("antigravity")).unwrap();
+        let find = |hint: &WindowHint| {
+            match_desktop(
+                &windows,
+                hint,
+                &client,
+                &HashMap::new(),
+                &[0x1003, 0x1002, 0x1001],
+            )
+            .unwrap()
+            .id
+            .as_str()
+        };
+        let mut hint = WindowHint {
+            title: Some("Review this request".into()),
+            project_name: Some("mopet".into()),
+            terminal_match: Some("alternate".into()),
+            ..Default::default()
+        };
+        assert_eq!(find(&hint), "0x1001");
+        hint.title = Some("Absent task".into());
+        assert_eq!(find(&hint), "0x1002");
+        hint.project_name = None;
+        assert_eq!(find(&hint), "0x1003");
+        hint.terminal_match = None;
+        assert_eq!(find(&hint), "0x1001");
+    }
 
     #[test]
     fn prefers_parent_window_and_disambiguates_terminal_title() {

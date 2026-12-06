@@ -4,10 +4,9 @@ import { createPetFrameLoader } from '../src/pet-frames.ts';
 
 const urls = { idle: 'idle', work: 'work', wait: 'wait', xd: 'xd', grin: 'grin' };
 
-test('prepares five decoded layers before presenting the skin', async (t) => {
+test('prepares all five decoded images before presenting the skin', async (t) => {
   const decoders = new Map();
   globalThis.Image = class {
-    cloneNode() { return { src: this.src }; }
     decode() {
       return new Promise((resolve, reject) => decoders.set(this.src, { resolve, reject }));
     }
@@ -30,7 +29,6 @@ test('prepares five decoded layers before presenting the skin', async (t) => {
 test('reuses a decoded URL and falls back when a frame cannot decode', async (t) => {
   const seen = [];
   globalThis.Image = class {
-    cloneNode() { return { src: this.src }; }
     decode() {
       seen.push(this.src);
       return this.src === 'xd' ? Promise.reject(new Error('corrupt frame')) : Promise.resolve();
@@ -44,9 +42,8 @@ test('reuses a decoded URL and falls back when a frame cannot decode', async (t)
   assert.equal(frames.get('grin'), frames.get('idle'));
 });
 
-test('leaves failed layers absent when the idle frame also cannot decode', async (t) => {
+test('leaves failed images absent when the idle frame also cannot decode', async (t) => {
   globalThis.Image = class {
-    cloneNode() { return { src: this.src }; }
     decode() {
       return this.src === 'work' ? Promise.resolve() : Promise.reject(new Error('corrupt frame'));
     }
@@ -56,10 +53,9 @@ test('leaves failed layers absent when the idle frame also cannot decode', async
   assert.deepEqual([...frames.keys()], ['work']);
 });
 
-test('shares in-flight and decoded images across slots without sharing their DOM nodes', async (t) => {
+test('shares in-flight and decoded images across canvas renderers', async (t) => {
   const seen = [];
   globalThis.Image = class {
-    cloneNode() { return { src: this.src }; }
     async decode() { seen.push(this.src); }
   };
   t.after(() => { delete globalThis.Image; });
@@ -67,5 +63,6 @@ test('shares in-flight and decoded images across slots without sharing their DOM
   const [first, second] = await Promise.all([load(urls), load(urls)]);
   await load(urls);
   assert.deepEqual(seen, Object.values(urls));
-  assert.notEqual(first.get('xd'), second.get('xd'));
+  assert.notEqual(first, second);
+  assert.equal(first.get('xd'), second.get('xd'));
 });

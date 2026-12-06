@@ -163,5 +163,6 @@
 | **R001** | **Tauri v2 桌面壳 + 定稿 UI + Linux X11 基础能力** | 搭建 Tauri v2 工程与跨平台 `Platform` / `Adapter` 抽象；1:1 复刻 `design/` 的四边停靠编队、1→2→3 交互、单浮层互斥、多任务分身与退场状态机、右键总控制台与托盘；接入本地皮肤扫描与模拟事件调试面板。 |
 | **R002** | **动效手感校准 + 单宠拖拽换位排序** | 透明叠层去滤镜、五帧共享预解码、主槽位原地切换与首开卡片预热；校准纯两段柔和动效、400ms 回弹与 1 秒闭眼分离；实现编队内单宠拖拽换位（持久化）与脱离编队四边吸附共存。 |
 | **R003** | **一期真实适配器：Antigravity + Codex（含终端 CLI）** | 实现 Antigravity 本地只读会话适配器（过滤子代理、思考时长与上下文占比）、Codex Desktop/CLI 会话与进程监听适配器、Linux X11 进程树反查终端窗口（含 `tmux`/`kitty` 增强）以及 `127.0.0.1` 本地事件接收口；总控制台展示实时适配状态。 |
-| **R004** | **体验打磨（含残余动画流畅度深挖）与二期 Agent 扩展** | 实装复核后深挖并优化 Linux X11 残余微卡感（如紧包叠层尺寸/合成路径）；接入 Claude Code、DeepSeek 适配器；补齐轻提示音效、开机自启与配置导入导出。 |
-| **R005** | **三端跨平台移植与开源发布** | 落地 `platform/windows.rs` 与 `platform/macos.rs` 实现；配置 GitHub Actions 三端构建与开源发布文档。 |
+| **R004** | **核心体验修复：窗口识别唤起 + 原版动效 1:1 复刻** | 修复 Linux X11 按 `WM_CLASS` + 进程身份识别 Antigravity / ChatGPT(Codex) 桌面端并支持待机卡片一键切窗/自动启动；1:1 复刻原版 `gemini-neko-cockpit` 动效曲线（`idle` 纯垂直浮、`0.68s` 吃米、`0.24s` Q 弹回弹、`2.4s` 限时 `grin` 庆祝），升级高 DPI `<canvas>` 亚像素绘制根治 WebKitGTK 横向像素抽搐。 |
+| **R005** | **Linux 桌面软件封装与二期 Agent 扩展** | 开启 Tauri Linux 正式打包（`.deb` / `.AppImage`、图标、桌面入口、开机自启与皮肤打包/同步策略）；接入 Claude Code、DeepSeek 适配器并补齐离线轻提示音效。 |
+| **R006** | **三端跨平台移植与开源发布** | 落地 `platform/windows.rs` 与 `platform/macos.rs` 实现；配置 GitHub Actions 三端构建与开源发布文档。 |

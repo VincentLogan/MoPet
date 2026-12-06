@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "linux")]
+mod linux_launch;
+#[cfg(target_os = "linux")]
 mod linux_x11;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -17,6 +19,10 @@ pub struct WindowHint {
     pub workspace_path: Option<String>,
     pub terminal_mux: Option<String>,
     #[serde(skip)]
+    pub agent_id: Option<String>,
+    #[serde(skip)]
+    pub cli: bool,
+    #[serde(skip)]
     pub terminal_match: Option<String>,
     #[serde(skip)]
     pub launch_command: Option<String>,
@@ -27,6 +33,7 @@ pub struct WindowHint {
 #[derive(Serialize)]
 pub struct FocusResult {
     pub focused: bool,
+    pub launched: bool,
     pub message: String,
 }
 
@@ -34,6 +41,7 @@ impl FocusResult {
     pub fn unavailable(message: impl Into<String>) -> Self {
         Self {
             focused: false,
+            launched: false,
             message: message.into(),
         }
     }

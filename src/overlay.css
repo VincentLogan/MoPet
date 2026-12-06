@@ -66,7 +66,6 @@ body {
 .pet-button:focus-visible, .card-action:focus-visible { outline: 2px solid var(--agent-color); outline-offset: -2px; }
 .pet-figure { display: block; width: 100%; height: 100%; }
 .pet-touch { display: block; width: 100%; height: 100%; transform-origin: 50% 100%; }
-.pet-slot:hover .pet-touch { will-change: transform; }
 
 .pet-sprite-wrap {
   position: relative;
@@ -75,27 +74,21 @@ body {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  transform-origin: 50% 100%;
-  contain: layout style paint;
+  contain: layout style;
   pointer-events: none;
 }
-.pet-sprite-wrap.anim-breathe { animation: mp-breathe 4.4s var(--mp-ease-in-out) infinite; }
-.pet-sprite-wrap.anim-work { animation: mp-work-bob 1.8s var(--mp-ease-in-out) infinite; }
-.pet-sprite-wrap.anim-wait { animation: mp-wait-hop 3.2s var(--mp-ease-out) infinite; }
-.pet-sprite-wrap.anim-grin { animation: mp-grin-cheer 0.75s var(--mp-ease-spring) 1; }
-.pet-sprite-wrap.anim-breathe, .pet-sprite-wrap.anim-work,
-.pet-sprite-wrap.anim-wait { will-change: transform; }
 
-.pet-img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  object-position: bottom center;
+.pet-canvas {
+  position: absolute;
+  left: calc(-1 * var(--sprite-gutter));
+  bottom: calc(-1 * var(--sprite-gutter));
+  width: calc(100% + 2 * var(--sprite-gutter));
+  height: calc(100% + 2 * var(--sprite-gutter));
+  /* Keep canvas damage local to the sprite layer in the transparent WebKitGTK window. */
+  transform: translateZ(0);
+  will-change: transform;
   pointer-events: none;
 }
-.pet-frame { position: absolute; inset: 0; opacity: 0; }
-.pet-frame.is-visible { opacity: 1; }
-.mopet-dock[data-edge="left"][data-mirror="true"] .pet-img { transform: scaleX(-1); }
 
 .pet-fallback {
   display: grid;
@@ -107,6 +100,7 @@ body {
   color: #191426;
   font-weight: 700;
   font-size: calc(var(--pet-size) * 0.28);
+  transform-origin: 50% 100%;
 }
 
 /* Subtle Ground Halo (unobtrusive, below sprite) */
@@ -410,17 +404,13 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pet-slot, .pet-slot.entering .pet-figure, .pet-sprite-wrap,
+  .pet-slot, .pet-slot.entering .pet-figure,
   .particle { animation-duration: 1ms !important; }
 }
 
 .overflow-badge {
   left: auto;
   right: 4px;
-}
-
-.idle-card {
-  cursor: default;
 }
 
 .source-tag {

@@ -122,7 +122,6 @@ impl LogSession for Codex {
                 context_pct: None,
                 updated_at: started,
                 window_hint: Some(WindowHint {
-                    title: (self.source == "desktop").then(|| "Codex".into()),
                     workspace_path: (!self.cwd.is_empty()).then(|| self.cwd.clone()),
                     ..Default::default()
                 }),

@@ -293,16 +293,51 @@ fn set_input_regions(
 
 #[tauri::command]
 async fn focus_task(app: AppHandle, task_id: String) -> Result<FocusResult, String> {
+    focus_target(app, move |runtime| {
+        let task = runtime.tasks.get(&task_id)?;
+        let mut hint = task.window_hint.clone().unwrap_or_default();
+        hint.agent_id = Some(task.agent_id.clone());
+        hint.cli = task.source == "cli";
+        hint.project_name = Some(task.project_name.clone());
+        if !hint.cli && hint.title.is_none() {
+            hint.title = Some(task.title.clone());
+        }
+        Some(hint)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn focus_agent(app: AppHandle, agent_id: String) -> Result<FocusResult, String> {
+    focus_target(app, move |runtime| {
+        runtime
+            .config
+            .agents
+            .contains_key(&agent_id)
+            .then_some(WindowHint {
+                agent_id: Some(agent_id),
+                ..Default::default()
+            })
+    })
+    .await
+}
+
+async fn focus_target(
+    app: AppHandle,
+    target: impl FnOnce(&Runtime) -> Option<WindowHint> + Send + 'static,
+) -> Result<FocusResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let hint = {
             let runtime = state.runtime.lock().map_err(string_error)?;
-            let Some(task) = runtime.tasks.get(&task_id) else {
-                return Ok(FocusResult::unavailable("任务已结束或已移除。"));
+            let Some(mut hint) = target(&runtime) else {
+                return Ok(FocusResult::unavailable("该任务或 Agent 已不可用。"));
             };
-            let mut hint = task.window_hint.clone().unwrap_or_default();
-            hint.project_name = Some(task.project_name.clone());
-            if let Some(agent) = runtime.config.agents.get(&task.agent_id) {
+            if let Some(agent) = hint
+                .agent_id
+                .as_ref()
+                .and_then(|id| runtime.config.agents.get(id))
+            {
                 hint.terminal_match = Some(agent.terminal_match.clone());
                 hint.launch_command = Some(agent.launch_command.clone());
             }
@@ -315,9 +350,21 @@ async fn focus_task(app: AppHandle, task_id: String) -> Result<FocusResult, Stri
 }
 
 #[tauri::command]
-fn dismiss_task(app: AppHandle, state: State<'_, AppState>, task_id: String) -> Result<(), String> {
+fn dismiss_task(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    task_id: String,
+    started_at: Option<u64>,
+) -> Result<(), String> {
     let mut runtime = state.runtime.lock().map_err(string_error)?;
-    runtime.tasks.dismiss(&task_id);
+    if started_at.is_none()
+        || runtime
+            .tasks
+            .get(&task_id)
+            .is_some_and(|task| Some(task.started_at) == started_at)
+    {
+        runtime.tasks.dismiss(&task_id);
+    }
     runtime.publish(&app)
 }
 
@@ -565,6 +612,19 @@ fn start_maintenance(app: AppHandle) {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    {
+        let session = std::env::var("XDG_SESSION_TYPE");
+        let x11 = std::env::var("GDK_BACKEND").is_ok_and(|backend| backend == "x11")
+            || session.is_ok_and(|kind| kind == "x11")
+            || (std::env::var_os("DISPLAY").is_some()
+                && std::env::var_os("WAYLAND_DISPLAY").is_none());
+        if x11 && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            // Set before GTK/WebKit initialization. DMABUF presentation halved the frame
+            // rate of the transparent overlay on GNOME X11 at 1.6x scale.
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -576,6 +636,7 @@ fn main() {
             reset_quotes,
             set_input_regions,
             focus_task,
+            focus_agent,
             dismiss_task,
             mock_event,
             import_skin,
