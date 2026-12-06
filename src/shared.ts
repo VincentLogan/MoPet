@@ -45,6 +45,7 @@ export interface BehaviorConfig {
 
 export interface Config {
   agents: Record<AgentId, AgentConfig>;
+  agentOrder: AgentId[];
   dock: DockConfig;
   behavior: BehaviorConfig;
   maxPets: number;

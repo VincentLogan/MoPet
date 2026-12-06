@@ -148,6 +148,39 @@ fn update_config(app: AppHandle, state: State<'_, AppState>, patch: Value) -> Re
 }
 
 #[tauri::command]
+fn swap_agents(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+) -> Result<(), String> {
+    let mut runtime = state.runtime.lock().map_err(string_error)?;
+    let mut config = runtime.config.clone();
+    if config.swap_agents(&from, &to) {
+        config
+            .save(&state.data_dir.join("config.json"))
+            .map_err(string_error)?;
+        runtime.config = config;
+        runtime.publish(&app)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn swap_tasks(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+) -> Result<(), String> {
+    let mut runtime = state.runtime.lock().map_err(string_error)?;
+    if runtime.tasks.swap_tasks(&from, &to) {
+        runtime.publish(&app)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn set_dock(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -438,6 +471,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             update_config,
+            swap_agents,
+            swap_tasks,
             set_dock,
             reset_quotes,
             set_input_regions,

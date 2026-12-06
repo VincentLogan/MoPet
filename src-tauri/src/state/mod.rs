@@ -126,6 +126,23 @@ impl TaskManager {
         self.entries.len() != len
     }
 
+    pub fn swap_tasks(&mut self, from: &str, to: &str) -> bool {
+        let index = |id: &str| {
+            self.entries
+                .iter()
+                .position(|entry| entry.task.task_id == id)
+        };
+        match (index(from), index(to)) {
+            (Some(a), Some(b))
+                if a != b && self.entries[a].task.agent_id == self.entries[b].task.agent_id =>
+            {
+                self.entries.swap(a, b);
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn expire(&mut self, now: u64, auto_retire_sec: u64) -> bool {
         if auto_retire_sec == 0 {
             return false;
@@ -140,7 +157,7 @@ impl TaskManager {
 
     pub fn visible_pets(&self, config: &Config, library: &SkinLibrary) -> Vec<Pet> {
         let mut pets = Vec::new();
-        for agent_id in AGENTS {
+        for agent_id in config.agent_order.iter().map(String::as_str) {
             let Some(agent) = config.agents.get(agent_id).filter(|agent| agent.enabled) else {
                 continue;
             };
@@ -150,10 +167,11 @@ impl TaskManager {
                 .filter(|entry| entry.task.agent_id == agent_id)
                 .collect();
             let primary = library.primary(agent_id, &agent.skin_id);
+            let primary_id = format!("slot-{agent_id}-0");
             if tasks.is_empty() {
                 pets.push(Pet {
-                    id: format!("idle-{agent_id}"),
-                    agent_id: agent_id.into(),
+                    id: primary_id,
+                    agent_id: agent_id.to_owned(),
                     task: None,
                     skin_id: primary.map(|skin| skin.id.clone()),
                     badge: None,
@@ -180,8 +198,8 @@ impl TaskManager {
             }
             for (index, (entry, skin)) in visible.into_iter().enumerate() {
                 pets.push(Pet {
-                    id: entry.task.task_id.clone(),
-                    agent_id: agent_id.into(),
+                    id: format!("slot-{agent_id}-{index}"),
+                    agent_id: agent_id.to_owned(),
                     task: Some(entry.task.clone()),
                     skin_id: skin.map(str::to_owned),
                     badge: (counts[&skin] > 1).then_some(index + 1),
@@ -245,9 +263,38 @@ mod tests {
         assert!(!manager.dismiss("third"));
         assert!(manager.expire(6_000, 1));
         assert_eq!(manager.tasks().count(), 1);
-        assert_eq!(manager.visible_pets(&config, &library)[1].id, "third");
+        let last = &manager.visible_pets(&config, &library)[1];
+        assert_eq!(last.id, "slot-codex-0");
+        assert_eq!(last.task.as_ref().unwrap().task_id, "third");
         manager.remove("third");
-        assert_eq!(manager.visible_pets(&config, &library)[1].id, "idle-codex");
+        assert_eq!(
+            manager.visible_pets(&config, &library)[1].id,
+            "slot-codex-0"
+        );
+    }
+
+    #[test]
+    fn first_task_reuses_primary_and_same_agent_swaps_keep_groups_intact() {
+        let mut config = Config::default();
+        let library = SkinLibrary::default();
+        let mut manager = TaskManager::default();
+        let idle_id = manager.visible_pets(&config, &library)[1].id.clone();
+        manager.apply(task("first", TaskState::Work), &config, &library);
+        assert_eq!(manager.visible_pets(&config, &library)[1].id, idle_id);
+        let mut other_agent = task("other", TaskState::Work);
+        other_agent.agent_id = "antigravity".into();
+        manager.apply(other_agent, &config, &library);
+        manager.apply(task("second", TaskState::Wait), &config, &library);
+        assert!(!manager.swap_tasks("first", "other"));
+        assert!(manager.swap_tasks("first", "second"));
+        assert!(config.swap_agents("codex", "antigravity"));
+        let pets = manager.visible_pets(&config, &library);
+        let ids = pets
+            .iter()
+            .map(|pet| pet.task.as_ref().unwrap().task_id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["second", "first", "other"]);
+        assert_eq!(pets[0].id, idle_id);
     }
 
     #[test]

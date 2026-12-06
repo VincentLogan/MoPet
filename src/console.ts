@@ -87,7 +87,7 @@ function renderAgentCards(view: AppSnapshot) {
   const { config, skins, tasks } = view;
   return `
     <h2 class="section-title">多 Agent 开关与多皮肤分身池</h2>
-    ${agentIds.map((id) => {
+    ${config.agentOrder.map((id, index) => {
       const agent = AGENTS[id];
       const setting = config.agents[id];
       const pool = skins.filter((skin) => skin.agentId === id);
@@ -106,7 +106,11 @@ function renderAgentCards(view: AppSnapshot) {
               <div class="agent-desc">${agent.petName} · ${setting.enabled ? (running ? `${running} 个活跃任务` : '待机就绪') : '已关闭'}</div>
             </div>
           </div>
-          ${toggle(`${agent.name} 桌宠`, `agent.${id}`, setting.enabled)}
+          <div class="agent-card-actions">
+            <button type="button" class="action-btn" data-order-from="${id}" data-order-to="${config.agentOrder[index - 1] ?? ''}" aria-label="上移 ${agent.name}" ${index === 0 ? 'disabled' : ''}>↑</button>
+            <button type="button" class="action-btn" data-order-from="${id}" data-order-to="${config.agentOrder[index + 1] ?? ''}" aria-label="下移 ${agent.name}" ${index + 1 === config.agentOrder.length ? 'disabled' : ''}>↓</button>
+            ${toggle(`${agent.name} 桌宠`, `agent.${id}`, setting.enabled)}
+          </div>
         </div>
         <div class="skin-strip">
           ${pool.map((skin) => `<button type="button" class="skin-chip ${selected?.id === skin.id ? 'active' : ''}"
@@ -269,7 +273,7 @@ function render(force = false) {
   const { config, tasks, skins } = snapshot;
   document.documentElement.dataset.theme = config.dock.theme;
   const sectionState = {
-    agents: [config.agents, config.autoRetireSec, config.maxPets, tasks, skins],
+    agents: [config.agents, config.agentOrder, config.autoRetireSec, config.maxPets, tasks, skins],
     dock: [config.dock],
     behavior: [config.behavior, quoteAgent, config.agents[quoteAgent].quotes],
     adapters: [cliAgent, config.agents[cliAgent], config.mockEnabled, tasks.map((task) => task.taskId)],
@@ -311,8 +315,10 @@ function agentPatch(id: AgentId, patch: Partial<Config['agents'][AgentId]>) {
 async function changeSetting(button: HTMLButtonElement) {
   if (!snapshot) return;
   const { config } = snapshot;
-  const { toggle: key, segment, value, edge, skin, agent, importSkin, removeQuote, sim } = button.dataset;
-  if (key) {
+  const { toggle: key, segment, value, edge, skin, agent, importSkin, removeQuote, sim, orderFrom, orderTo } = button.dataset;
+  if (orderFrom && orderTo) {
+    await request('swap_agents', { from: orderFrom, to: orderTo });
+  } else if (key) {
     const enabled = button.getAttribute('aria-checked') !== 'true';
     if (key.startsWith('agent.')) await agentPatch(key.slice(6) as AgentId, { enabled });
     else await saveKey(key, enabled);

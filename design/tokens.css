@@ -25,16 +25,16 @@
   --mp-text-secondary: rgba(217, 224, 248, 0.74);
   --mp-text-muted: rgba(178, 188, 222, 0.54);
 
-  /* Elevation */
+  /* Elevation (avoid CSS filter: drop-shadow on animated sprites in WebKitGTK) */
   --mp-shadow-card:
-    0 14px 36px rgba(6, 8, 20, 0.48),
-    0 3px 10px rgba(6, 8, 20, 0.28),
+    0 10px 26px rgba(6, 8, 20, 0.42),
+    0 2px 8px rgba(6, 8, 20, 0.24),
     inset 0 1px 0 rgba(255, 255, 255, 0.13);
   --mp-shadow-window:
     0 28px 72px rgba(4, 6, 16, 0.62),
     0 6px 20px rgba(4, 6, 16, 0.36),
     inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  --mp-shadow-pet: drop-shadow(0 8px 16px rgba(8, 10, 24, 0.38));
+  --mp-shadow-pet: none;
 
   /* Blur */
   --mp-blur-card: blur(22px) saturate(165%);
@@ -59,14 +59,14 @@
   --mp-text-muted: rgba(54, 62, 96, 0.52);
 
   --mp-shadow-card:
-    0 14px 34px rgba(32, 38, 72, 0.14),
+    0 10px 26px rgba(32, 38, 72, 0.14),
     0 2px 8px rgba(32, 38, 72, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --mp-shadow-window:
     0 28px 68px rgba(24, 30, 64, 0.18),
     0 6px 18px rgba(24, 30, 64, 0.09),
     inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  --mp-shadow-pet: drop-shadow(0 8px 14px rgba(32, 38, 72, 0.22));
+  --mp-shadow-pet: none;
 }
 
 :root {
@@ -126,128 +126,98 @@
 }
 
 /* ==========================================================================
-   Pet Motion Keyframes (GPU-composited transform & opacity only)
+   Pet Motion Keyframes (Pure 2-stop continuous curves; zero mid-cycle kinks)
    ========================================================================== */
 
 @keyframes mp-breathe {
   0%, 100% {
-    transform: translateY(0) scale(1, 1);
+    transform: translate3d(0, 0, 0) scale(1, 1);
   }
   50% {
-    transform: translateY(-1.5px) scale(1.012, 1.022);
+    transform: translate3d(0, 0, 0) scale(1.007, 1.014);
   }
 }
 
 @keyframes mp-work-bob {
   0%, 100% {
-    transform: translateY(0) scale(1, 1);
+    transform: translate3d(0, 0, 0) scale(1, 1);
   }
-  35% {
-    transform: translateY(-4px) scale(0.985, 1.025);
-  }
-  65% {
-    transform: translateY(0.5px) scale(1.025, 0.975);
+  50% {
+    transform: translate3d(0, 0, 0) scale(1.016, 0.984);
   }
 }
 
 @keyframes mp-wait-hop {
-  0%, 72%, 100% {
-    transform: translateY(0) scale(1, 1);
+  0%, 84%, 100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
   }
-  78% {
-    transform: translateY(-9px) scale(0.96, 1.05);
-  }
-  84% {
-    transform: translateY(1px) scale(1.05, 0.94);
-  }
-  90% {
-    transform: translateY(-5px) scale(0.98, 1.03);
-  }
-  96% {
-    transform: translateY(0) scale(1.02, 0.98);
+  92% {
+    transform: translate3d(0, -3.5px, 0) scale(0.988, 1.018);
   }
 }
 
 @keyframes mp-grin-cheer {
-  0% {
-    transform: translateY(0) scale(1, 1);
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
   }
-  28% {
-    transform: translateY(-10px) scale(0.96, 1.06);
-  }
-  56% {
-    transform: translateY(1px) scale(1.05, 0.94);
-  }
-  80% {
-    transform: translateY(-3px) scale(0.99, 1.02);
-  }
-  100% {
-    transform: translateY(0) scale(1, 1);
+  40% {
+    transform: translate3d(0, -4.5px, 0) scale(0.985, 1.024);
   }
 }
 
 @keyframes mp-poke-squish {
   0% {
-    transform: scale(1, 1);
-  }
-  24% {
-    transform: scale(1.09, 0.87) translateY(3px);
-  }
-  58% {
-    transform: scale(0.96, 1.05) translateY(-4px);
-  }
-  82% {
-    transform: scale(1.02, 0.98) translateY(0.5px);
+    transform: translate3d(0, 1.5px, 0) scale(1.05, 0.93);
   }
   100% {
-    transform: scale(1, 1);
+    transform: translate3d(0, 0, 0) scale(1, 1);
   }
 }
 
 @keyframes mp-clone-enter {
   0% {
     opacity: 0;
-    transform: translateY(22px) scale(0.84);
+    transform: translate3d(0, 14px, 0) scale(0.9);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 @keyframes mp-clone-exit {
   0% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
   100% {
     opacity: 0;
-    transform: translateY(20px) scale(0.84);
+    transform: translate3d(0, 14px, 0) scale(0.9);
   }
 }
 
 @keyframes mp-card-in {
   0% {
     opacity: 0;
-    transform: translateY(8px) scale(0.95);
+    transform: translate3d(0, 6px, 0) scale(0.96);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 @keyframes mp-particle-float {
   0% {
     opacity: 0;
-    transform: translate(0, 0) scale(0.55) rotate(-10deg);
+    transform: translate3d(0, 0, 0) scale(0.6) rotate(-8deg);
   }
   20% {
     opacity: 1;
   }
   100% {
     opacity: 0;
-    transform: translate(var(--tx, 10px), var(--ty, -38px)) scale(1.15) rotate(14deg);
+    transform: translate3d(var(--tx, 10px), var(--ty, -34px), 0) scale(1.1) rotate(12deg);
   }
 }
 

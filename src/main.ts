@@ -3,6 +3,7 @@ import {
   AGENTS, durationSec, formatDuration, getSnapshot, listenSnapshots, skinUrl,
   type AgentId, type AppSnapshot, type Edge, type Frame, type Pet, type Skin, type Task,
 } from './shared';
+import { createPetFrameLoader } from './pet-frames';
 import '../design/tokens.css';
 import './overlay.css';
 
@@ -14,38 +15,59 @@ type PetView = {
   element: HTMLDivElement;
   button: HTMLButtonElement;
   sprite: HTMLSpanElement;
-  image: HTMLImageElement;
+  touch: HTMLSpanElement;
   fallback: HTMLSpanElement;
   badge: HTMLSpanElement;
   overflow: HTMLSpanElement;
   pet: Pet;
-  skin?: Skin;
-  frameUrl?: string;
+  skinKey?: string;
+  frames: Map<Frame, HTMLImageElement>;
+  visibleFrame?: HTMLImageElement;
+  pressed?: boolean;
+  bounce?: Animation;
   pokeTimeout?: number;
   retiring?: boolean;
 };
 type Drag = {
   pointerId: number;
-  button: HTMLButtonElement;
+  view: PetView;
   startX: number;
   startY: number;
   startLeft: number;
   startTop: number;
-  moving: boolean;
+  mode?: 'reorder' | 'group';
+  layout?: {
+    vertical: boolean;
+    bounds: DOMRect;
+    size: number;
+    step: number;
+    slots: PetView[];
+    origin: number;
+  };
+  target?: PetView;
 };
 
 const dock = document.querySelector<HTMLDivElement>('#mopet-dock')!;
 const popover = document.querySelector<HTMLDivElement>('#pet-popover')!;
 const feedback = document.querySelector<HTMLOutputElement>('#focus-feedback')!;
 const pets = new Map<string, PetView>();
+const loadPetFrames = createPetFrameLoader();
 const quoteIndex = new Map<AgentId, number>();
 const states = { idle: '待机', work: '思考中', wait: '待确认', grin: '已完成' };
+const frameFaces = { idle: '◕‿◕', work: '◔‿◔', wait: '◕︵◕', grin: '◠▽◠', xd: '＞ᴗ＜' };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const pressTransform = 'translate3d(0, 1.5px, 0) scale(1.05, 0.93)';
+// The same poses as mp-poke-squish, replayed through WAAPI without a layout read.
+const reboundFrames = [
+  { offset: 0, transform: pressTransform },
+  { offset: 1, transform: 'translate3d(0, 0, 0) scale(1, 1)' },
+];
 let snapshot: AppSnapshot | undefined;
 let active: Popover | undefined;
 let countdown: Animation | undefined;
 let pendingPosition: DockPosition | undefined;
 let drag: Drag | undefined;
-let skipClick = false;
+let pendingOrder: Drag | undefined;
 let focusPending = false;
 let feedbackTimer: number | undefined;
 let audio: AudioContext | undefined;
@@ -79,7 +101,7 @@ function isVertical(edge: Edge) {
 }
 
 function placeDock() {
-  if (!snapshot || drag?.moving) return;
+  if (!snapshot || drag?.mode) return;
   const { size, gap } = snapshot.config.dock;
   const { edge, position } = pendingPosition ?? snapshot.config.dock;
   dock.dataset.edge = edge;
@@ -90,9 +112,9 @@ function placeDock() {
   const fittedSize = Math.min(size, (space - fittedGap * (count - 1)) / count);
   dock.style.setProperty('--pet-size', `${fittedSize}px`);
   dock.style.setProperty('--mp-pet-gap', `${fittedGap}px`);
-  const bounds = dock.getBoundingClientRect();
-  const width = innerWidth - bounds.width;
-  const height = innerHeight - bounds.height;
+  const length = count * fittedSize + (count - 1) * fittedGap;
+  const width = innerWidth - (vertical ? fittedSize : length);
+  const height = innerHeight - (vertical ? length : fittedSize);
   dock.style.left = `${vertical ? (edge === 'left' ? 0 : width) : width * position}px`;
   dock.style.top = `${vertical ? height * position : (edge === 'top' ? 0 : height)}px`;
 }
@@ -150,13 +172,13 @@ function queueInputRegions() {
   if (regionFrame) return;
   regionFrame = requestAnimationFrame(() => {
     regionFrame = 0;
+    placePopover();
     let regions: Region[];
-    if (drag?.moving) {
+    if (drag?.mode) {
       regions = [{ x: 0, y: 0, width: innerWidth, height: innerHeight }];
     } else {
-      const targets = [...pets.values()]
-        .filter((view) => !view.retiring && !dock.hidden)
-        .map(({ button }) => button as HTMLElement);
+      const targets: HTMLElement[] = [...pets.values()]
+        .filter((view) => !view.retiring && !dock.hidden).map(({ button }) => button);
       if (!popover.hidden) targets.push(popover);
       regions = targets.map(logicalRegion).filter(({ width, height }) => width > 0 && height > 0);
     }
@@ -197,64 +219,84 @@ function playChime(frequency: number) {
 }
 
 function createPet(pet: Pet): PetView {
-  const slot = element('div', 'pet-slot entering');
+  const slot = element('div', 'pet-slot');
   applyAccent(slot, pet.agentId);
   const button = element('button', 'pet-button');
   button.type = 'button';
   const figure = element('span', 'pet-figure');
+  const touch = element('span', 'pet-touch');
   const sprite = element('span', 'pet-sprite-wrap');
-  const image = element('img', 'pet-img');
-  image.alt = '';
-  image.draggable = false;
   const fallback = element('span', 'pet-fallback pet-img');
   fallback.setAttribute('aria-hidden', 'true');
   const badge = element('span', 'clone-badge');
   const overflow = element('span', 'clone-badge overflow-badge');
-  sprite.append(image, fallback);
-  figure.append(sprite);
+  sprite.append(fallback);
+  touch.append(sprite);
+  figure.append(touch);
   button.append(figure);
   slot.append(element('span', 'pet-aura'), badge, overflow, button);
+  if (pet.id !== `slot-${pet.agentId}-0`) {
+    slot.classList.add('entering');
+    figure.addEventListener('animationend', (event) => {
+      if (event.target === figure) slot.classList.remove('entering');
+    });
+  }
 
-  const view = { element: slot, button, sprite, image, fallback, badge, overflow, pet };
-  button.addEventListener('pointerdown', beginDrag);
+  const view: PetView = { element: slot, button, sprite, touch, fallback, badge, overflow, pet, frames: new Map() };
+  button.addEventListener('pointerdown', (event) => beginDrag(view, event));
   button.addEventListener('pointermove', moveDrag);
   button.addEventListener('pointerup', (event) => endDrag(event, true));
   button.addEventListener('pointercancel', (event) => endDrag(event, false));
   button.addEventListener('lostpointercapture', (event) => endDrag(event, false));
-  button.addEventListener('click', (event) => {
-    if (skipClick && event.detail > 0) return;
-    poke(view);
-  });
+  button.addEventListener('click', (event) => { if (event.detail === 0) poke(view); });
   button.addEventListener('contextmenu', (event) => {
     event.preventDefault();
     closePopover();
     void invoke('open_console').catch((error) => feedbackMessage(String(error)));
   });
-  image.addEventListener('error', () => {
-    image.hidden = true;
-    fallback.hidden = false;
-  });
   return view;
 }
 
-function paintFrame(view: PetView, frame: Frame) {
-  const url = skinUrl(view.skin, frame);
-  if (view.frameUrl !== url) {
-    view.frameUrl = url;
-    if (url) view.image.src = url;
-    else view.image.removeAttribute('src');
-    view.image.hidden = !url;
-    view.fallback.hidden = Boolean(url);
-  } else if (!url) {
-    view.image.hidden = true;
-    view.fallback.hidden = false;
+function paintFrame(view: PetView) {
+  const frame = view.pressed || view.pokeTimeout !== undefined ? 'xd' : view.pet.task?.state ?? 'idle';
+  const next = view.frames.get(frame) ?? view.frames.get('idle');
+  if (view.visibleFrame !== next) {
+    view.visibleFrame?.classList.remove('is-visible');
+    next?.classList.add('is-visible');
+    view.visibleFrame = next;
   }
-  view.fallback.textContent = { idle: '◕‿◕', work: '◔‿◔', wait: '◕︵◕', grin: '◠▽◠', xd: '＞ᴗ＜' }[frame];
+  view.fallback.hidden = Boolean(next);
+  if (!next && view.fallback.textContent !== frameFaces[frame]) view.fallback.textContent = frameFaces[frame];
+}
+
+function setSkin(view: PetView, skin: Skin | undefined) {
+  const key = skin ? JSON.stringify(skin.frames) : '';
+  if (view.skinKey === key) return;
+  view.skinKey = key;
+  const replace = (frames: Map<Frame, HTMLImageElement>) => {
+    if (view.skinKey !== key || pets.get(view.pet.id) !== view) return;
+    view.frames = frames;
+    view.sprite.replaceChildren(view.fallback, ...new Set(frames.values()));
+    paintFrame(view);
+  };
+  if (!skin) {
+    replace(new Map());
+    return;
+  }
+  const urls = {
+    idle: skinUrl(skin, 'idle')!, work: skinUrl(skin, 'work')!, wait: skinUrl(skin, 'wait')!,
+    xd: skinUrl(skin, 'xd')!, grin: skinUrl(skin, 'grin')!,
+  };
+  // Keep the current layer visible until the new skin is ready to swap as a unit.
+  void loadPetFrames(urls).then(replace);
 }
 
 function paintPet(view: PetView, pet: Pet, skin: Skin | undefined) {
+  if (view.retiring && view.pet.task?.taskId !== pet.task?.taskId) {
+    view.retiring = false;
+    view.element.classList.remove('retiring');
+  }
   view.pet = pet;
-  view.skin = skin;
   const state = pet.task?.state ?? 'idle';
   view.element.dataset.state = state;
   view.button.setAttribute('aria-label', `${AGENTS[pet.agentId].petName} · ${states[state]}`);
@@ -265,32 +307,101 @@ function paintPet(view: PetView, pet: Pet, skin: Skin | undefined) {
   const motion = state === 'idle' && snapshot?.config.dock.breathe ? 'breathe' : state;
   const motionClasses = ['breathe', 'work', 'wait', 'grin'];
   for (const name of motionClasses) view.sprite.classList.toggle(`anim-${name}`, motion === name);
-  paintFrame(view, view.pokeTimeout === undefined ? state : 'xd');
+  setSkin(view, skin);
+  paintFrame(view);
 }
 
-function beginDrag(event: PointerEvent) {
-  if (event.button !== 0 || drag) return;
-  const button = event.currentTarget as HTMLButtonElement;
-  const bounds = dock.getBoundingClientRect();
+function beginDrag(view: PetView, event: PointerEvent) {
+  if (event.button !== 0 || drag || pendingOrder || view.retiring) return;
   drag = {
-    pointerId: event.pointerId, button, startX: event.clientX, startY: event.clientY,
-    startLeft: bounds.left, startTop: bounds.top, moving: false,
+    pointerId: event.pointerId, view, startX: event.clientX, startY: event.clientY,
+    startLeft: parseFloat(dock.style.left), startTop: parseFloat(dock.style.top),
   };
-  button.setPointerCapture(event.pointerId);
+  view.button.setPointerCapture(event.pointerId);
+  clearTimeout(view.pokeTimeout);
+  view.pokeTimeout = undefined;
+  view.bounce?.cancel();
+  view.pressed = true;
+  if (!reduceMotion.matches) view.touch.style.transform = pressTransform;
+  paintFrame(view);
+}
+
+function cancelPress(view: PetView) {
+  view.pressed = false;
+  view.touch.style.removeProperty('transform');
+  paintFrame(view);
+}
+
+function clearOrderPreview(gesture: Drag) {
+  gesture.view.element.classList.remove('reorder-picked');
+  for (const slot of gesture.layout?.slots ?? []) slot.element.style.removeProperty('transform');
+  gesture.target = undefined;
+}
+
+function previewOrder(gesture: Drag, offset: number) {
+  const layout = gesture.layout!;
+  const { slots, vertical, origin, step } = layout;
+  const from = slots.indexOf(gesture.view);
+  // Change slots only after crossing a neighbour's centre.
+  const to = clamp(from + Math.trunc(offset / step), 0, slots.length - 1);
+  const target = slots[to];
+  gesture.target = to === from ? undefined : target;
+  const ordered = [...slots];
+  const sourceAgent = gesture.view.pet.agentId;
+  const targetAgent = target.pet.agentId;
+  if (sourceAgent === targetAgent) {
+    [ordered[from], ordered[to]] = [ordered[to], ordered[from]];
+  } else {
+    const groups = [...new Set(slots.map((slot) => slot.pet.agentId))];
+    const a = groups.indexOf(sourceAgent);
+    const b = groups.indexOf(targetAgent);
+    [groups[a], groups[b]] = [groups[b], groups[a]];
+    ordered.sort((left, right) => groups.indexOf(left.pet.agentId) - groups.indexOf(right.pet.agentId));
+  }
+  gesture.view.element.classList.add('reorder-picked');
+  for (const [index, slot] of slots.entries()) {
+    const delta = slot === gesture.view
+      ? clamp(origin + index * step + offset, 0, (vertical ? innerHeight : innerWidth) - layout.size) - (origin + index * step)
+      : (ordered.indexOf(slot) - index) * step;
+    slot.element.style.transform = vertical
+      ? `translate3d(0, ${delta}px, 0)`
+      : `translate3d(${delta}px, 0, 0)`;
+  }
 }
 
 function moveDrag(event: PointerEvent) {
   if (!drag || event.pointerId !== drag.pointerId) return;
   const dx = event.clientX - drag.startX;
   const dy = event.clientY - drag.startY;
-  if (!drag.moving) {
+  if (!drag.mode) {
     if (Math.hypot(dx, dy) <= 6) return;
-    drag.moving = true;
+    cancelPress(drag.view);
     dock.classList.add('dragging');
     closePopover();
+    const vertical = dock.dataset.edge === 'left' || dock.dataset.edge === 'right';
+    const bounds = dock.getBoundingClientRect();
+    const slots = [...pets.values()].filter((view) => !view.retiring)
+      .sort((a, b) => a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+    const size = drag.view.button.offsetWidth;
+    const length = vertical ? bounds.height : bounds.width;
+    drag.layout = { vertical, bounds, size, slots, step: (length - size) / Math.max(1, slots.length - 1),
+      origin: vertical ? bounds.top : bounds.left };
+    drag.mode = slots.length > 1 && slots.length === dock.childElementCount ? 'reorder' : 'group';
   }
-  dock.style.left = `${clamp(drag.startLeft + dx, 0, innerWidth - dock.offsetWidth)}px`;
-  dock.style.top = `${clamp(drag.startTop + dy, 0, innerHeight - dock.offsetHeight)}px`;
+  const { vertical, bounds, size } = drag.layout!;
+  if (drag.mode === 'reorder') {
+    const along = vertical ? event.clientY : event.clientX;
+    const [min, max] = vertical ? [bounds.top, bounds.bottom] : [bounds.left, bounds.right];
+    if (Math.abs(vertical ? dx : dy) <= 0.65 * size && along >= min - 36 && along <= max + 36) {
+      previewOrder(drag, vertical ? dy : dx);
+      queueInputRegions();
+      return;
+    }
+    clearOrderPreview(drag);
+    drag.mode = 'group';
+  }
+  dock.style.left = `${clamp(drag.startLeft + dx, 0, innerWidth - bounds.width)}px`;
+  dock.style.top = `${clamp(drag.startTop + dy, 0, innerHeight - bounds.height)}px`;
   queueInputRegions();
 }
 
@@ -299,10 +410,39 @@ function endDrag(event: PointerEvent, snap: boolean) {
   const ended = drag;
   drag = undefined;
   dock.classList.remove('dragging');
-  if (ended.button.hasPointerCapture(event.pointerId)) ended.button.releasePointerCapture(event.pointerId);
-  if (!ended.moving) return;
-  skipClick = true;
-  window.setTimeout(() => { skipClick = false; }, 0);
+  const { view } = ended;
+  if (view.button.hasPointerCapture(event.pointerId)) view.button.releasePointerCapture(event.pointerId);
+  if (!ended.mode) {
+    if (snap && !view.retiring) poke(view);
+    else cancelPress(view);
+    return;
+  }
+  if (ended.mode === 'reorder') {
+    const target = ended.target;
+    if (snap && target) {
+      const other = target.pet;
+      const pet = view.pet;
+      const sameAgent = pet.agentId === other.agentId;
+      const from = sameAgent ? pet.task?.taskId : pet.agentId;
+      const to = sameAgent ? other.task?.taskId : other.agentId;
+      if (from && to) {
+        pendingOrder = ended;
+        void invoke(sameAgent ? 'swap_tasks' : 'swap_agents', { from, to })
+          .catch((error) => feedbackMessage(String(error)))
+          .finally(() => {
+            if (pendingOrder !== ended) return;
+            pendingOrder = undefined;
+            clearOrderPreview(ended);
+            queueInputRegions();
+          });
+        queueInputRegions();
+        return;
+      }
+    }
+    clearOrderPreview(ended);
+    queueInputRegions();
+    return;
+  }
 
   if (snap) {
     const choices: [Edge, number][] = [
@@ -324,7 +464,6 @@ function endDrag(event: PointerEvent, snap: boolean) {
         if (pendingPosition !== next) return;
         pendingPosition = undefined;
         placeDock();
-        placePopover();
         queueInputRegions();
       });
   }
@@ -337,19 +476,21 @@ function poke(view: PetView) {
   unlockSound();
   if (!snapshot?.config.behavior.doNotDisturb) playChime(680);
   clearTimeout(view.pokeTimeout);
-  paintFrame(view, 'xd');
-  view.sprite.classList.remove('poking');
-  // Restart the same keyframe when consecutive clicks are closer than one bounce.
-  void view.sprite.offsetWidth;
-  view.sprite.classList.add('poking');
+  view.pressed = false;
+  view.touch.style.removeProperty('transform');
+  view.bounce?.cancel();
+  if (!reduceMotion.matches) {
+    view.bounce = view.touch.animate(reboundFrames, {
+      duration: 400, easing: 'cubic-bezier(0.22, 1.35, 0.36, 1)',
+    });
+  }
   view.pokeTimeout = window.setTimeout(() => {
     view.pokeTimeout = undefined;
-    view.sprite.classList.remove('poking');
-    paintFrame(view, view.pet.task?.state ?? 'idle');
-  }, 340);
+    paintFrame(view);
+  }, 1000);
+  paintFrame(view);
 
-  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (!reduceMotion) {
+  if (!reduceMotion.matches) {
     for (const [index, mark] of ['✦', '♥', '♪', '✧'].entries()) {
       const particle = element('span', 'particle', mark);
       particle.style.setProperty('--tx', `${(index - 1.5) * 18}px`);
@@ -374,7 +515,6 @@ function closePopover() {
   countdown?.cancel();
   countdown = undefined;
   popover.hidden = true;
-  popover.classList.remove('opening');
   popover.replaceChildren();
   queueInputRegions();
 }
@@ -389,8 +529,6 @@ function openPopover(view: PetView, stage: Popover['stage']) {
     active.quote = quotes?.length ? quotes[index % quotes.length] : '摸摸头，继续一起工作吧 ✦';
     quoteIndex.set(agent, index + 1);
   }
-  popover.classList.add('opening');
-  popover.addEventListener('animationend', () => popover.classList.remove('opening'), { once: true });
   renderPopover();
 }
 
@@ -486,7 +624,7 @@ function quoteBubble(view: PetView, quote: string) {
 function renderPopover() {
   if (!active || !snapshot) return;
   const view = pets.get(active.petId);
-  if (!view || view.retiring || snapshot.suppressPets || drag?.moving) {
+  if (!view || view.retiring || snapshot.suppressPets || drag?.mode) {
     closePopover();
     return;
   }
@@ -504,7 +642,6 @@ function renderPopover() {
     popover.replaceChildren(card);
     startCountdown(line, (behavior.autoHideSec ?? 0) * 1000);
   }
-  placePopover();
   queueInputRegions();
 }
 
@@ -519,7 +656,7 @@ async function focusTask(view: PetView) {
       return;
     }
     if (active?.petId === view.pet.id) closePopover();
-    if (view.pet.task?.state === 'grin') retireFinished(view);
+    if (view.pet.task?.taskId === task.taskId && view.pet.task.state === 'grin') retireFinished(view);
   } catch (error) {
     feedbackMessage(String(error));
   } finally {
@@ -546,6 +683,23 @@ function retireFinished(view: PetView) {
 function applySnapshot(updated: AppSnapshot) {
   const previous = snapshot;
   snapshot = updated;
+  const slotsChanged = updated.pets.some((pet, index) =>
+    pet.id !== previous?.pets[index]?.id || pet.task?.taskId !== previous?.pets[index]?.task?.taskId)
+    || updated.pets.length !== previous?.pets.length;
+  if (pendingOrder && slotsChanged) {
+    clearOrderPreview(pendingOrder);
+    pendingOrder = undefined;
+  }
+  if (drag && (updated.suppressPets || slotsChanged || updated.config.dock.edge !== previous?.config.dock.edge)) {
+    const interrupted = drag;
+    drag = undefined;
+    dock.classList.remove('dragging');
+    clearOrderPreview(interrupted);
+    cancelPress(interrupted.view);
+    if (interrupted.view.button.hasPointerCapture(interrupted.pointerId)) {
+      interrupted.view.button.releasePointerCapture(interrupted.pointerId);
+    }
+  }
   const { config } = updated;
   document.documentElement.dataset.theme = config.dock.theme;
   dock.dataset.mirror = String(config.dock.mirrorLeft);
@@ -555,6 +709,7 @@ function applySnapshot(updated: AppSnapshot) {
   for (const [id, view] of pets) {
     if (visible.has(id)) continue;
     clearTimeout(view.pokeTimeout);
+    view.bounce?.cancel();
     view.element.remove();
     pets.delete(id);
     if (active?.petId === id) closePopover();
@@ -573,7 +728,7 @@ function applySnapshot(updated: AppSnapshot) {
   }
   placeDock();
 
-  if (previous && !updated.suppressPets && !config.behavior.doNotDisturb && !drag?.moving) {
+  if (previous && !updated.suppressPets && !config.behavior.doNotDisturb && !drag?.mode) {
     const previousStates = new Map(previous.tasks.map((task) => [task.taskId, task.state]));
     const notification = updated.pets.filter((pet) => {
       const task = pet.task;
@@ -597,7 +752,6 @@ popover.addEventListener('mouseleave', () => countdown?.play());
 popover.addEventListener('contextmenu', (event) => event.preventDefault());
 window.addEventListener('resize', () => {
   placeDock();
-  placePopover();
   queueInputRegions();
 });
 window.addEventListener('keydown', (event) => {
@@ -607,10 +761,57 @@ window.setInterval(() => {
   if (!active || active.stage !== 'info') return;
   const task = pets.get(active.petId)?.pet.task;
   const timer = popover.querySelector<HTMLElement>('.timer-value');
-  if (task?.state === 'work' && timer) timer.textContent = timerText(task);
+  if (task?.state === 'work' && timer) {
+    const time = timerText(task);
+    if (timer.textContent !== time) timer.textContent = time;
+  }
 }, 250);
 
+async function warmPopoverFonts() {
+  const root = element('div', 'overlay-font-warmup');
+  root.setAttribute('aria-hidden', 'true');
+  root.inert = true;
+  const now = Date.now();
+  const view = createPet({
+    id: 'slot-antigravity-0', agentId: 'antigravity', skinId: null,
+    badge: null, overflowCount: 0,
+    task: {
+      taskId: 'preview', agentId: 'antigravity', source: 'desktop', state: 'work',
+      title: '验证 X11 窗口聚焦与多任务分身', projectName: 'MoPet',
+      startedAt: now, updatedAt: now, durationSec: 0, contextPct: 32, windowHint: null,
+    },
+  });
+  applyAccent(root, view.pet.agentId);
+  const card = infoCard(view, true);
+  const bubble = quoteBubble(view, '星光校准完毕，摸摸头，继续一起工作吧 ✦');
+  const samples = [
+    element('div', 'state-tag', '待机思考中待确认已完成 ×'),
+    element('div', 'task-title', '验证窗口聚焦与多任务分身当前没有任务'),
+    element('div', 'easter-text', '星光校准完毕，摸摸头，继续一起工作吧'),
+    element('div', 'think-timer', '⏱ 00:00 0123456789%'),
+    element('div', 'particle', '✦ ♥ ♪ ✧'),
+    element('div', 'hbar-label', '◈ 上下文 Antigravity Codex CLI Desktop'),
+  ];
+  root.append(card, bubble, ...samples);
+  document.body.append(root);
+  // Warm the actual card styles and glyphs before the transparent dock is ready.
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 20;
+  const context = canvas.getContext('2d');
+  if (context) {
+    for (const sample of samples) {
+      const style = getComputedStyle(sample);
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      context.fillText(sample.textContent ?? '', 0, 16);
+    }
+  }
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  root.remove();
+}
+
 async function start() {
+  await warmPopoverFonts();
   let sawEvent = false;
   await listenSnapshots((updated) => {
     sawEvent = true;

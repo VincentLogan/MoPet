@@ -11,6 +11,7 @@ pub const AGENTS: [&str; 4] = ["antigravity", "codex", "claude", "deepseek"];
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
     pub agents: BTreeMap<String, AgentConfig>,
+    pub agent_order: Vec<String>,
     pub dock: DockConfig,
     pub behavior: BehaviorConfig,
     pub max_pets: usize,
@@ -78,6 +79,7 @@ impl Default for Config {
                 .iter()
                 .map(|id| (id.to_string(), default_agent(id)))
                 .collect(),
+            agent_order: AGENTS.into_iter().map(str::to_owned).collect(),
             dock: DockConfig::default(),
             behavior: BehaviorConfig::default(),
             max_pets: 4,
@@ -157,7 +159,13 @@ impl Config {
     }
 
     pub fn normalize(&mut self) {
+        let mut seen = std::collections::BTreeSet::new();
+        self.agent_order
+            .retain(|id| AGENTS.contains(&id.as_str()) && seen.insert(id.clone()));
         for id in AGENTS {
+            if seen.insert(id.to_owned()) {
+                self.agent_order.push(id.to_owned());
+            }
             self.agents
                 .entry(id.into())
                 .or_insert_with(|| default_agent(id));
@@ -173,6 +181,17 @@ impl Config {
         self.dock.size = self.dock.size.clamp(64, 140);
         self.dock.opacity = self.dock.opacity.clamp(40, 100);
         self.dock.gap = self.dock.gap.min(32);
+    }
+
+    pub fn swap_agents(&mut self, from: &str, to: &str) -> bool {
+        let index = |id: &str| self.agent_order.iter().position(|agent| agent == id);
+        match (index(from), index(to)) {
+            (Some(a), Some(b)) if a != b => {
+                self.agent_order.swap(a, b);
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
@@ -227,12 +246,26 @@ mod tests {
         config.agents.get_mut("codex").unwrap().enabled = false;
         config.dock.edge = Edge::Left;
         config.dock.position = 0.3;
+        config.agent_order = ["codex", "claude", "codex", "unknown"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        config.normalize();
+        assert_eq!(
+            config.agent_order,
+            ["codex", "claude", "antigravity", "deepseek"]
+        );
+        assert!(config.swap_agents("claude", "deepseek"));
         config.save(&path).unwrap();
 
         let config = Config::load(&path).unwrap();
         assert!(!config.agents["codex"].enabled);
         assert_eq!(config.dock.edge, Edge::Left);
         assert_eq!(config.dock.position, 0.3);
+        assert_eq!(
+            config.agent_order,
+            ["codex", "deepseek", "antigravity", "claude"]
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }

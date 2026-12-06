@@ -77,6 +77,8 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   border: 1px solid var(--mp-border); display: flex; flex-direction: column; gap: 11px;
 }
 .agent-card-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.agent-card-actions { display: flex; align-items: center; gap: 5px; }
+.agent-card-actions .action-btn { padding-inline: 7px; }
 .agent-card-info { display: flex; align-items: center; gap: 11px; }
 .agent-thumb {
   width: 44px; height: 44px; border-radius: 12px; background: var(--mp-surface-pill);
