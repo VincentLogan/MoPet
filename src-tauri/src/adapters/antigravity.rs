@@ -20,6 +20,8 @@ pub struct Antigravity {
     conversation: bool,
     task: Option<Task>,
     clock: RoundClock,
+    compact_round: bool,
+    last_context_window: Option<u64>,
 }
 
 pub fn adapter(home: &Path, now: u64) -> LogAdapter<Antigravity> {
@@ -77,6 +79,7 @@ impl LogSession for Antigravity {
             {
                 self.task = None;
                 self.clock.reset();
+                self.compact_round = false;
             }
             return;
         }
@@ -103,6 +106,10 @@ impl LogSession for Antigravity {
             self.conversation = true;
             let request = tag(content, "USER_REQUEST")
                 .unwrap_or_else(|| content.split('<').next().unwrap_or_default());
+            self.compact_round = request
+                .split_whitespace()
+                .next()
+                .is_some_and(|word| word.eq_ignore_ascii_case("/compact"));
             let title = preview(request, 40);
             let metadata = tag(content, "ADDITIONAL_METADATA").unwrap_or_default();
             let workspace = ["workspace_path", "cwd", "project_path"]
@@ -159,6 +166,18 @@ impl LogSession for Antigravity {
         if task.state == TaskState::Grin || kind == "SYSTEM_MESSAGE" {
             return;
         }
+        if kind == "CHECKPOINT" {
+            update_context(
+                task,
+                row,
+                row["context_window"].as_u64().or(self.last_context_window),
+            );
+            if self.compact_round && status.eq_ignore_ascii_case("DONE") {
+                self.clock.advance(task, TaskState::Grin, time);
+                self.compact_round = false;
+            }
+            return;
+        }
         let tools = row["tool_calls"]
             .as_array()
             .map(Vec::as_slice)
@@ -213,12 +232,10 @@ impl LogSession for Antigravity {
                     None
                 }
             });
-            if let Some((used, limit)) = row["input_tokens"].as_u64().zip(window) {
-                task.context_pct = percent(
-                    used.saturating_add(row["cache_read_tokens"].as_u64().unwrap_or(0)),
-                    limit,
-                );
+            if window.is_some() {
+                self.last_context_window = window;
             }
+            update_context(task, row, window.or(self.last_context_window));
         }
         if let Some(next) = next {
             self.clock.advance(task, next, time);
@@ -227,6 +244,15 @@ impl LogSession for Antigravity {
 
     fn task(&self) -> Option<Task> {
         self.task.clone()
+    }
+}
+
+fn update_context(task: &mut Task, row: &Value, window: Option<u64>) {
+    if let Some((used, limit)) = row["input_tokens"].as_u64().zip(window) {
+        task.context_pct = percent(
+            used.saturating_add(row["cache_read_tokens"].as_u64().unwrap_or(0)),
+            limit,
+        );
     }
 }
 
@@ -316,6 +342,49 @@ fn mentioned_project(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_explicit_compact_finishes_on_checkpoint_and_cancellation_clears_it() {
+        let path = Path::new("/test/brain/one/.system_generated/logs/transcript.jsonl");
+        let mut session = Antigravity::default();
+        let input = |text: &str| json!({"type":"USER_INPUT","source":"USER_EXPLICIT","content":format!("<USER_REQUEST>\n{text}\n</USER_REQUEST>")});
+        session.record(&input("normal task"), path, 1000);
+        session.record(
+            &json!({"type":"PLANNER_RESPONSE","status":"RUNNING","context_window":1000}),
+            path,
+            2000,
+        );
+        let checkpoint = json!({"type":"CHECKPOINT","status":"done","source":"SYSTEM","input_tokens":250,"cache_read_tokens":50});
+        session.record(&checkpoint, path, 3000);
+        let normal = session.task().unwrap();
+        assert_eq!(
+            (normal.state, normal.context_pct),
+            (TaskState::Work, Some(30))
+        );
+        session.record(&input("  /CoMpAcT \t extra  "), path, 4000);
+        session.record(&json!({"type":"SYSTEM_MESSAGE"}), path, 5000);
+        session.record(&checkpoint, path, 6000);
+        let finished = session.task().unwrap();
+        assert_eq!(
+            (finished.state, finished.context_pct, finished.duration_sec),
+            (TaskState::Grin, Some(30), 2)
+        );
+        session.record(&input("/compactness"), path, 7000);
+        session.record(&checkpoint, path, 8000);
+        assert_eq!(session.task().unwrap().state, TaskState::Work);
+        session.record(&input("/compact"), path, 9000);
+        session.record(
+            &json!({"type":"CHECKPOINT","status":"CANCELED"}),
+            path,
+            10000,
+        );
+        session.record(&checkpoint, path, 11000);
+        assert!(session.task().is_none());
+        session.record(&input("new task"), path, 12000);
+        session.record(&checkpoint, path, 13000);
+        assert_eq!(session.task().unwrap().state, TaskState::Work);
+    }
 
     #[test]
     fn extracts_workspace_paths_and_project_mentions() {

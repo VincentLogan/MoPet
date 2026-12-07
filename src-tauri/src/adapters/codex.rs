@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use walkdir::WalkDir;
 
-use super::logs::{percent, preview, timestamp, workspace_name, LogSession, RoundClock};
+use super::logs::{
+    client_root, percent, preview, timestamp, workspace_name, LogSession, RoundClock,
+};
 use crate::{
     platform::WindowHint,
     state::{Task, TaskState},
@@ -23,6 +25,14 @@ pub struct Codex {
 }
 
 pub fn locate(root: &Path) -> Vec<PathBuf> {
+    rollouts(root).collect()
+}
+
+pub fn session_root(home: &Path) -> PathBuf {
+    client_root("MOPET_CODEX_DIR", "CODEX_HOME", home, ".codex", "sessions")
+}
+
+pub fn rollouts(root: &Path) -> impl Iterator<Item = PathBuf> {
     WalkDir::new(root)
         .max_depth(5)
         .follow_links(false)
@@ -36,7 +46,6 @@ pub fn locate(root: &Path) -> Vec<PathBuf> {
                     .is_some_and(|name| name.starts_with("rollout-") && name.ends_with(".jsonl"))
         })
         .map(walkdir::DirEntry::into_path)
-        .collect()
 }
 
 fn prompt_text(text: &str) -> bool {

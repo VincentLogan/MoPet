@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { AGENTS, durationSec, formatDuration, getSnapshot, listenSnapshots, skinUrl } from './shared';
+import { AGENTS, describeQuota, durationSec, formatDuration, getSnapshot, listenSnapshots, skinUrl } from './shared';
 import type { AgentId, AppSnapshot, Config, Task } from './shared';
 import '../design/tokens.css';
 import './console.css';
@@ -71,10 +71,10 @@ function slider(label: string, key: string, value: number, min: number, max: num
   </label>`;
 }
 
-function segments(key: string, values: [string | number, string][], selected: string | number) {
+function segments(key: string, values: [string | number, string][], selected: string | number, disabled = false) {
   return `<div class="seg-group">${values.map(([value, label]) => `<button type="button"
     class="seg-btn ${value === selected ? 'active' : ''}" aria-pressed="${value === selected}"
-    data-segment="${key}" data-value="${value}">${label}</button>`).join('')}</div>`;
+    data-segment="${key}" data-value="${value}" ${disabled ? 'disabled' : ''}>${label}</button>`).join('')}</div>`;
 }
 
 function agentPicker(key: string, label: string, selected: AgentId) {
@@ -174,8 +174,23 @@ function renderDock({ dock }: Config, autostart: boolean) {
     </article>`;
 }
 
-function renderBehavior({ behavior, agents: agentSettings }: Config) {
+function quotaSummary(quotas: AppSnapshot['quotas']) {
+  const labels = { disabled: '已关闭', loading: '查询中', ready: '可用', unavailable: '暂不可用', unsupported: '暂未接入' };
+  return agentIds.map((id) => {
+    const quota = quotas[id];
+    const parts = [quota.note ?? labels[quota.status]];
+    if (quota.fiveHour) parts.push(describeQuota('5h', quota.fiveHour));
+    if (quota.weekly) parts.push(describeQuota('周', quota.weekly));
+    if (quota.extraSummary) parts.push(quota.extraSummary);
+    if (quota.updatedAt !== null) parts.push(`更新于 ${new Date(quota.updatedAt).toLocaleTimeString()}`);
+    return `<div class="setting-hint"><strong>${AGENTS[id].name}</strong> · ${escapeText(parts.join(' · '))}</div>`;
+  }).join('');
+}
+
+function renderBehavior({ config, quotas }: AppSnapshot) {
+  const { behavior, agents: agentSettings, quota } = config;
   const quotes = agentSettings[quoteAgent].quotes;
+  const periods = quota.showFiveHour ? (quota.showWeekly ? 'both' : 'five') : (quota.showWeekly ? 'week' : 'none');
   return `
     <h2 class="section-title">交互与思考计时</h2>
     <article class="panel-card">
@@ -187,6 +202,14 @@ function renderBehavior({ behavior, agents: agentSettings }: Config) {
       ${settingRow('待确认提醒', toggle('待确认提醒', 'behavior.notifyWait', behavior.notifyWait))}
       ${settingRow('轻提示音', toggle('轻提示音', 'behavior.sound', behavior.sound))}
       ${settingRow('免打扰', toggle('免打扰', 'behavior.doNotDisturb', behavior.doNotDisturb), '暂停自动弹出提醒和提示音')}
+    </article>
+    <h2 class="section-title">用量与额度展示</h2>
+    <article class="panel-card">
+      ${settingRow('显示剩余额度', toggle('显示剩余额度', 'quota.enabled', quota.enabled), '关闭后停止额度查询并隐藏额度条')}
+      ${settingRow('额度条显示窗口', segments('quotaWindows', [['both', '5h + 每周'], ['five', '仅 5 小时'], ['week', '仅每周']], periods, !quota.enabled))}
+      ${settingRow('自动查询频率', segments('quota.pollIntervalSec', [[120, '每 2 分钟'], [300, '每 5 分钟'], [600, '每 10 分钟'], [0, '仅手动']], quota.pollIntervalSec, !quota.enabled))}
+      <div class="setting-row"><div data-quota-summary>${quotaSummary(quotas)}</div>
+      <button type="button" class="action-btn" data-refresh-quotas ${!quota.enabled || periods === 'none' ? 'disabled' : ''}>立即刷新</button></div>
     </article>
     <h2 class="section-title">彩蛋互动台词</h2>
     <article class="panel-card">
@@ -284,19 +307,26 @@ function render(force = false) {
   const sectionState = {
     agents: [config.agents, config.agentOrder, config.maxPets, tasks, skins],
     dock: [config.dock, snapshot.autostart],
-    behavior: [config.behavior, quoteAgent, config.agents[quoteAgent].quotes],
+    behavior: [config.behavior, config.quota, quoteAgent, config.agents[quoteAgent].quotes],
     adapters: [cliAgent, config.agents[cliAgent], config.mockEnabled, snapshot.adapters,
       tasks.filter((task) => task.taskId.startsWith('mock-')).map((task) => task.taskId)],
   };
   const key = JSON.stringify([activeTab, sectionState[activeTab]]);
-  if (key === renderedKey && !force) return;
+  if (key === renderedKey && !force) {
+    const summary = root.querySelector<HTMLElement>('[data-quota-summary]');
+    if (summary) {
+      const content = quotaSummary(snapshot.quotas);
+      if (summary.innerHTML !== content) summary.innerHTML = content;
+    }
+    return;
+  }
   const scroll = root.scrollTop;
   renderedKey = key;
   root.setAttribute('aria-label', tabs[activeTab]);
   root.innerHTML = {
     agents: () => renderAgentCards(snapshot!),
     dock: () => renderDock(config, snapshot!.autostart),
-    behavior: () => renderBehavior(config),
+    behavior: () => renderBehavior(snapshot!),
     adapters: () => renderAdapters(snapshot!),
   }[activeTab]();
   root.scrollTop = scroll;
@@ -333,6 +363,8 @@ async function changeSetting(button: HTMLButtonElement) {
     if (key === 'autostart') await request<boolean>('set_autostart', { enabled });
     else if (key.startsWith('agent.')) await agentPatch(key.slice(6) as AgentId, { enabled });
     else await saveKey(key, enabled);
+  } else if (segment === 'quotaWindows') {
+    await save({ quota: { showFiveHour: value !== 'week', showWeekly: value !== 'five' } });
   } else if (segment && value !== undefined) {
     await saveKey(segment, segment === 'dock.theme' ? value : Number(value));
   } else if (edge) {
@@ -345,6 +377,8 @@ async function changeSetting(button: HTMLButtonElement) {
     await agentPatch(quoteAgent, { quotes: config.agents[quoteAgent].quotes.filter((_, index) => index !== Number(removeQuote)) });
   } else if (button.hasAttribute('data-reset-quotes')) {
     await request('reset_quotes', { agentId: quoteAgent });
+  } else if (button.hasAttribute('data-refresh-quotas')) {
+    if (await request<boolean>('refresh_quotas')) showStatus('已请求刷新额度');
   } else if (sim) {
     await simulate(sim);
   }

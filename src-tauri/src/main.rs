@@ -3,6 +3,7 @@
 mod adapters;
 mod config;
 mod platform;
+mod quota;
 mod server;
 mod skins;
 mod state;
@@ -43,6 +44,7 @@ struct AppState {
     #[cfg(target_os = "linux")]
     instance_cleanup: Mutex<Option<platform::linux_instance::InstanceCleanup>>,
     runtime: Mutex<Runtime>,
+    quota_poller: quota::Poller,
 }
 
 struct Runtime {
@@ -52,6 +54,7 @@ struct Runtime {
     mock: MockAdapter,
     suppress_pets: bool,
     adapters: AdapterStatus,
+    quotas: quota::Quotas,
 }
 
 #[derive(Clone, Serialize)]
@@ -64,6 +67,7 @@ struct Snapshot {
     suppress_pets: bool,
     autostart: bool,
     adapters: AdapterStatus,
+    quotas: quota::Quotas,
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Serialize)]
@@ -92,6 +96,7 @@ impl Runtime {
             suppress_pets: self.suppress_pets,
             autostart,
             adapters: self.adapters.clone(),
+            quotas: self.quotas.clone(),
         }
     }
 
@@ -171,8 +176,15 @@ fn update_config(app: AppHandle, state: State<'_, AppState>, patch: Value) -> Re
             window_hint: None,
         })?;
     }
+    state.quota_poller.configure(&config);
+    quota::reconcile(&config, &mut runtime.quotas);
     runtime.config = config;
     runtime.publish(&app, state.platform.autostart_enabled())
+}
+
+#[tauri::command]
+fn refresh_quotas(state: State<'_, AppState>) -> bool {
+    state.quota_poller.request()
 }
 
 #[tauri::command]
@@ -557,14 +569,31 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn start_adapters(app: AppHandle) {
-    let home = std::env::var_os(if cfg!(target_os = "windows") {
+fn user_home() -> PathBuf {
+    std::env::var_os(if cfg!(target_os = "windows") {
         "USERPROFILE"
     } else {
         "HOME"
     })
     .map(PathBuf::from)
-    .unwrap_or_default();
+    .unwrap_or_default()
+}
+
+fn start_quota_poller(app: AppHandle) {
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        state.quota_poller.run(&user_home(), |generation, id, result| {
+            let Ok(mut runtime) = state.runtime.lock() else { return; };
+            if state.quota_poller.current(generation) && runtime.quotas.get(id) != Some(&result) {
+                runtime.quotas.insert(id.into(), result);
+                let _ = runtime.publish(&app, state.platform.autostart_enabled());
+            }
+        });
+    });
+}
+
+fn start_adapters(app: AppHandle) {
+    let home = user_home();
     let now = state::now_ms();
     let http_app = app.clone();
     let http_address = server::start(move |event| {
@@ -587,13 +616,7 @@ fn start_adapters(app: AppHandle) {
     start_log_adapter(
         app.clone(),
         LogAdapter::<codex::Codex>::new(
-            adapters::logs::client_root(
-                "MOPET_CODEX_DIR",
-                "CODEX_HOME",
-                &home,
-                ".codex",
-                "sessions",
-            ),
+            codex::session_root(&home),
             codex::locate,
             now,
         ),
@@ -698,6 +721,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             update_config,
+            refresh_quotas,
             swap_agents,
             swap_tasks,
             set_autostart,
@@ -722,6 +746,9 @@ fn main() {
             let dev_assets = cfg!(debug_assertions)
                 .then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets"));
             let config = Config::load(&data_dir.join("config.json"))?;
+            let quota_poller = quota::Poller::new(&config);
+            let mut quotas = quota::Quotas::new();
+            quota::reconcile(&config, &mut quotas);
             let skins = SkinLibrary::scan(
                 &data_dir.join("skins"),
                 bundled_skins.as_deref(),
@@ -743,6 +770,7 @@ fn main() {
                 bundled_skins,
                 dev_assets,
                 platform: platform::current(),
+                quota_poller,
                 #[cfg(target_os = "linux")]
                 instance_cleanup: Mutex::new(instance_cleanup),
                 runtime: Mutex::new(Runtime {
@@ -752,6 +780,7 @@ fn main() {
                     mock: MockAdapter::default(),
                     suppress_pets: false,
                     adapters: AdapterStatus::default(),
+                    quotas,
                 }),
             });
             setup_tray(app.handle())?;
@@ -768,6 +797,7 @@ fn main() {
                 configure_overlay(&overlay)?;
             }
             start_adapters(app.handle().clone());
+            start_quota_poller(app.handle().clone());
             start_maintenance(app.handle().clone());
             Ok(())
         })

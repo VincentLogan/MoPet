@@ -49,8 +49,30 @@ export interface Config {
   agentOrder: AgentId[];
   dock: DockConfig;
   behavior: BehaviorConfig;
+  quota: QuotaConfig;
   maxPets: number;
   mockEnabled: boolean;
+}
+
+export interface QuotaConfig {
+  enabled: boolean;
+  showFiveHour: boolean;
+  showWeekly: boolean;
+  pollIntervalSec: number;
+}
+
+export interface QuotaWindow {
+  remainingPct: number;
+  resetsAt: number | null;
+}
+
+export interface AgentQuota {
+  status: 'disabled' | 'loading' | 'ready' | 'unavailable' | 'unsupported';
+  fiveHour: QuotaWindow | null;
+  weekly: QuotaWindow | null;
+  note: string | null;
+  extraSummary: string | null;
+  updatedAt: number | null;
 }
 
 export interface Task {
@@ -96,6 +118,7 @@ export interface AppSnapshot {
   tasks: Task[];
   suppressPets: boolean;
   autostart: boolean;
+  quotas: Record<AgentId, AgentQuota>;
   adapters: {
     antigravity: SourceStatus;
     codex: SourceStatus;
@@ -103,6 +126,16 @@ export interface AppSnapshot {
     deepseek: SourceStatus;
     httpAddress: string | null;
   };
+}
+
+export function describeQuota(label: string, window: QuotaWindow) {
+  const summary = `${label} 剩余 ${window.remainingPct}%`;
+  if (window.resetsAt === null) return summary;
+  const minutes = Math.max(0, Math.ceil((window.resetsAt - Date.now()) / 60000));
+  if (minutes === 0) return `${summary}（已到重置时间）`;
+  const duration = minutes >= 1440 ? `${Math.floor(minutes / 1440)}d${Math.floor(minutes % 1440 / 60)}h`
+    : minutes >= 60 ? `${Math.floor(minutes / 60)}h${minutes % 60}m` : `${minutes}m`;
+  return `${summary}（${duration} 后重置）`;
 }
 
 export interface SourceStatus {

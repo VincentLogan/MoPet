@@ -14,6 +14,7 @@ pub struct Config {
     pub agent_order: Vec<String>,
     pub dock: DockConfig,
     pub behavior: BehaviorConfig,
+    pub quota: QuotaConfig,
     pub max_pets: usize,
     pub mock_enabled: bool,
 }
@@ -72,6 +73,26 @@ pub struct BehaviorConfig {
     pub do_not_disturb: bool,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct QuotaConfig {
+    pub enabled: bool,
+    pub show_five_hour: bool,
+    pub show_weekly: bool,
+    pub poll_interval_sec: u64,
+}
+
+impl Default for QuotaConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            show_five_hour: true,
+            show_weekly: true,
+            poll_interval_sec: 120,
+        }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -82,6 +103,7 @@ impl Default for Config {
             agent_order: AGENTS.into_iter().map(str::to_owned).collect(),
             dock: DockConfig::default(),
             behavior: BehaviorConfig::default(),
+            quota: QuotaConfig::default(),
             max_pets: 4,
             mock_enabled: false,
         }
@@ -142,6 +164,10 @@ pub fn default_agent(agent_id: &str) -> AgentConfig {
 }
 
 impl Config {
+    pub fn quota_polling_active(&self) -> bool {
+        self.quota.enabled && (self.quota.show_five_hour || self.quota.show_weekly)
+    }
+
     pub fn load(path: &Path) -> io::Result<Self> {
         let file = match fs::File::open(path) {
             Ok(file) => file,
@@ -167,6 +193,9 @@ impl Config {
         }
         self.max_pets = self.max_pets.clamp(1, 8);
         self.behavior.auto_hide_sec = self.behavior.auto_hide_sec.min(3600);
+        if self.quota.poll_interval_sec != 0 {
+            self.quota.poll_interval_sec = self.quota.poll_interval_sec.clamp(60, 3600);
+        }
         self.dock.position = if self.dock.position.is_finite() {
             self.dock.position.clamp(0.0, 1.0)
         } else {

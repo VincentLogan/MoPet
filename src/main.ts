@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import {
-  AGENTS, durationSec, formatDuration, getSnapshot, listenSnapshots, skinUrl,
-  type AgentId, type AppSnapshot, type Edge, type Frame, type Pet, type Skin, type Task,
+  AGENTS, describeQuota, durationSec, formatDuration, getSnapshot, listenSnapshots, skinUrl,
+  type AgentId, type AppSnapshot, type Edge, type Frame, type Pet, type QuotaWindow, type Skin, type Task,
 } from './shared';
 import { createPetFrameLoader } from './pet-frames';
 import { completionStart, PetMotion } from './pet-motion';
@@ -17,6 +17,7 @@ type Popover = {
   stage: 'info' | 'quote';
   quote?: string;
   signature?: string;
+  quotaSignature?: string;
   completion?: Task;
 };
 type PetView = {
@@ -561,22 +562,21 @@ function timerText(task: Task) {
   return task.state === 'grin' ? `耗时 ${time}` : time;
 }
 
-function contextRow(context: number) {
-  const pct = clamp(Math.round(context), 0, 100);
-  const row = element('div', 'metrics-strips');
+function metricRow(label: string, percentage: number, remaining = false) {
+  const pct = clamp(Math.round(percentage), 0, 100);
   const bar = element('div', 'hbar-row');
-  const summary = element('span', 'hbar-label', '上下文');
+  const summary = element('span', 'hbar-label', label);
   const track = element('div', 'hbar-track');
-  const fill = element('div', pct >= 90 ? 'hbar-fill high' : pct >= 75 ? 'hbar-fill warn' : 'hbar-fill');
+  const pressure = remaining ? 100 - pct : pct;
+  const fill = element('div', pressure >= 90 ? 'hbar-fill high' : pressure >= 75 ? 'hbar-fill warn' : 'hbar-fill');
   track.setAttribute('aria-hidden', 'true');
   fill.style.width = `${pct}%`;
   track.append(fill);
   bar.append(summary, track, element('span', 'hbar-val', `${pct}%`));
-  row.append(bar);
-  return row;
+  return bar;
 }
 
-function infoCard(view: PetView, showTimer: boolean) {
+function infoCard(view: PetView, showTimer: boolean, quotas: [string, QuotaWindow][] = []) {
   const { pet } = view;
   const task = pet.task;
   const state = task?.state ?? 'idle';
@@ -608,10 +608,22 @@ function infoCard(view: PetView, showTimer: boolean) {
       meta.append(timer);
     }
     card.append(meta);
-    if (task.contextPct != null) card.append(contextRow(task.contextPct));
   }
   card.append(jumpButton(view, state === 'grin' ? '查看任务并关闭完成提示' : `打开 ${task?.title ?? AGENTS[pet.agentId].name}`));
+  updateCardMetrics(card, task?.contextPct ?? null, quotas);
   return card;
+}
+
+function updateCardMetrics(card: HTMLElement, context: number | null, quotas: [string, QuotaWindow][]) {
+  card.querySelector('.metrics-strips')?.remove();
+  if (quotas.length || context !== null) {
+    const metrics = element('div', 'metrics-strips');
+    for (const [label, window] of quotas) metrics.append(metricRow(`${label}额度`, window.remainingPct, true));
+    if (context !== null) metrics.append(metricRow('上下文', context));
+    card.insertBefore(metrics, card.querySelector('.card-action'));
+  }
+  if (quotas.length) card.title = quotas.map(([label, quota]) => describeQuota(label, quota)).join(' · ');
+  else card.removeAttribute('title');
 }
 
 function jumpButton(view: PetView, label: string) {
@@ -639,6 +651,13 @@ function renderPopover() {
     return;
   }
   const behavior = snapshot.config.behavior;
+  const quotaConfig = snapshot.config.quota;
+  const quota = snapshot.quotas[view.pet.agentId];
+  const quotas: [string, QuotaWindow][] = [];
+  if (active.stage === 'info' && quotaConfig.enabled) {
+    if (quotaConfig.showFiveHour && quota?.fiveHour) quotas.push(['5h', quota.fiveHour]);
+    if (quotaConfig.showWeekly && quota?.weekly) quotas.push(['周', quota.weekly]);
+  }
   const task = active.stage === 'info' ? view.pet.task : null;
   if (active.completion && (task?.state !== 'grin' || !sameRound(task, active.completion))) {
     closePopover();
@@ -647,10 +666,11 @@ function renderPopover() {
   active.completion = task?.state === 'grin' ? task : undefined;
   const deadline = active.completion ? view.pet.completionDeadline : null;
   const signature = JSON.stringify([active.stage, view.pet.task, deadline, behavior.showTimer, behavior.autoHideSec]);
+  const quotaSignature = JSON.stringify(quotas);
   if (active.signature !== signature) {
     active.signature = signature;
     const card = active.stage === 'info'
-      ? infoCard(view, behavior.showTimer)
+      ? infoCard(view, behavior.showTimer, quotas)
       : quoteBubble(view, active.quote ?? '');
     const line = element('div', 'auto-close-line');
     line.setAttribute('aria-hidden', 'true');
@@ -660,7 +680,11 @@ function renderPopover() {
     popover.replaceChildren(card);
     if (deadline != null) startCountdown(line, COMPLETION_CLOSE_MS, Math.max(0, Date.now() + COMPLETION_CLOSE_MS - deadline));
     else startCountdown(line, (behavior.autoHideSec ?? 0) * 1000);
+  } else if (quotaSignature !== active.quotaSignature) {
+    const card = popover.querySelector<HTMLElement>('.info-card');
+    if (card) updateCardMetrics(card, task?.contextPct ?? null, quotas);
   }
+  active.quotaSignature = quotaSignature;
   queueInputRegions();
 }
 
