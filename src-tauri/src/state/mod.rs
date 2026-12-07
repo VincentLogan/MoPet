@@ -59,12 +59,15 @@ struct Entry {
     task: Task,
     skin_id: Option<String>,
     completion_deadline: Option<u64>,
+    primary: bool,
+    admission_order: u64,
 }
 
 #[derive(Default)]
 pub struct TaskManager {
     entries: Vec<Entry>,
     dismissed: BTreeMap<String, u64>,
+    next_admission: u64,
 }
 
 impl TaskManager {
@@ -132,10 +135,16 @@ impl TaskManager {
                 .or(primary)
                 .map(|skin| skin.id.clone());
             self.entries.push(Entry {
+                primary: !self
+                    .entries
+                    .iter()
+                    .any(|entry| entry.task.agent_id == task.agent_id),
                 task,
                 skin_id,
                 completion_deadline: deadline,
+                admission_order: self.next_admission,
             });
+            self.next_admission += 1;
         }
         true
     }
@@ -155,7 +164,31 @@ impl TaskManager {
     pub fn remove(&mut self, task_id: &str) -> bool {
         let len = self.entries.len();
         self.entries.retain(|entry| entry.task.task_id != task_id);
-        self.entries.len() != len
+        if self.entries.len() == len {
+            return false;
+        }
+        self.promote_primaries();
+        true
+    }
+
+    fn promote_primaries(&mut self) {
+        for agent in AGENTS {
+            if self
+                .entries
+                .iter()
+                .any(|entry| entry.primary && entry.task.agent_id == agent)
+            {
+                continue;
+            }
+            if let Some(entry) = self
+                .entries
+                .iter_mut()
+                .filter(|entry| entry.task.agent_id == agent)
+                .min_by_key(|entry| entry.admission_order)
+            {
+                entry.primary = true;
+            }
+        }
     }
 
     pub fn swap_tasks(&mut self, from: &str, to: &str) -> bool {
@@ -164,15 +197,25 @@ impl TaskManager {
                 .iter()
                 .position(|entry| entry.task.task_id == id)
         };
-        match (index(from), index(to)) {
-            (Some(a), Some(b))
-                if a != b && self.entries[a].task.agent_id == self.entries[b].task.agent_id =>
-            {
-                self.entries.swap(a, b);
-                true
-            }
-            _ => false,
+        let (Some(a), Some(b)) = (index(from), index(to)) else {
+            return false;
+        };
+        let primary_a = self.entries[a].primary;
+        let primary_b = self.entries[b].primary;
+        let same_agent = self.entries[a].task.agent_id == self.entries[b].task.agent_id;
+        if a == b || (primary_a && primary_b) || (primary_a != primary_b && !same_agent) {
+            return false;
         }
+        let admission_a = self.entries[a].admission_order;
+        let admission_b = self.entries[b].admission_order;
+        self.entries.swap(a, b);
+        self.entries[a].primary = primary_a;
+        self.entries[b].primary = primary_b;
+        if same_agent {
+            self.entries[a].admission_order = admission_a;
+            self.entries[b].admission_order = admission_b;
+        }
+        true
     }
 
     pub fn expire(&mut self, now: u64) -> bool {
@@ -187,19 +230,25 @@ impl TaskManager {
             }
             !expired
         });
-        self.entries.len() != len
+        if self.entries.len() == len {
+            return false;
+        }
+        self.promote_primaries();
+        true
     }
 
     pub fn visible_pets(&self, config: &Config, library: &SkinLibrary) -> Vec<Pet> {
         let mut pets = Vec::new();
+        let mut clones = Vec::new();
         for agent_id in config.agent_order.iter().map(String::as_str) {
             let Some(agent) = config.agents.get(agent_id).filter(|agent| agent.enabled) else {
                 continue;
             };
-            let tasks: Vec<_> = self
+            let mut tasks: Vec<_> = self
                 .entries
                 .iter()
-                .filter(|entry| entry.task.agent_id == agent_id)
+                .enumerate()
+                .filter(|(_, entry)| entry.task.agent_id == agent_id)
                 .collect();
             let primary = library.primary(agent_id, &agent.skin_id);
             let primary_id = format!("slot-{agent_id}-0");
@@ -216,38 +265,49 @@ impl TaskManager {
                 continue;
             }
             let cap = config.max_pets.max(1);
+            let overflow = tasks.len().saturating_sub(cap);
+            // Global swaps change positions without letting a hidden task take an occupied slot.
+            tasks.sort_unstable_by_key(|(_, entry)| (!entry.primary, entry.admission_order));
+            tasks.truncate(cap);
+            tasks.sort_unstable_by_key(|(order, entry)| (!entry.primary, *order));
             let visible = tasks
                 .iter()
-                .take(cap)
-                .map(|entry| {
+                .map(|&(order, entry)| {
                     let assigned = entry
                         .skin_id
                         .as_deref()
                         .and_then(|id| library.for_agent(agent_id).find(|skin| skin.id == id));
                     let effective = assigned.or(primary).map(|skin| skin.id.as_str());
-                    (*entry, effective)
+                    (order, entry, effective)
                 })
                 .collect::<Vec<_>>();
             let mut counts = BTreeMap::new();
-            for (_, skin) in &visible {
+            for (_, _, skin) in &visible {
                 *counts.entry(*skin).or_insert(0) += 1;
             }
-            for (index, (entry, skin)) in visible.into_iter().enumerate() {
-                pets.push(Pet {
-                    id: format!("slot-{agent_id}-{index}"),
+            for (index, (order, entry, skin)) in visible.into_iter().enumerate() {
+                let pet = Pet {
+                    id: if entry.primary {
+                        primary_id.clone()
+                    } else {
+                        format!("clone-{}", entry.task.task_id)
+                    },
                     agent_id: agent_id.to_owned(),
                     task: Some(entry.task.clone()),
                     completion_deadline: entry.completion_deadline,
                     skin_id: skin.map(str::to_owned),
                     badge: (counts[&skin] > 1).then_some(index + 1),
-                    overflow_count: if index + 1 == cap {
-                        tasks.len().saturating_sub(cap)
-                    } else {
-                        0
-                    },
-                });
+                    overflow_count: if index + 1 == cap { overflow } else { 0 },
+                };
+                if entry.primary {
+                    pets.push(pet);
+                } else {
+                    clones.push((order, pet));
+                }
             }
         }
+        clones.sort_unstable_by_key(|(order, _)| *order);
+        pets.extend(clones.into_iter().map(|(_, pet)| pet));
         pets
     }
 }
@@ -354,8 +414,92 @@ mod tests {
             .iter()
             .map(|pet| pet.task.as_ref().unwrap().task_id.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(ids, ["second", "first", "other"]);
+        assert_eq!(ids, ["second", "other", "first"]);
         assert_eq!(pets[0].id, idle_id);
+    }
+
+    #[test]
+    fn clones_follow_global_order_keep_ids_and_promote_without_regrouping() {
+        let config = Config {
+            agent_order: vec!["codex".into(), "antigravity".into()],
+            max_pets: 3,
+            ..Config::default()
+        };
+        let library = SkinLibrary::default();
+        let mut manager = TaskManager::default();
+        let order = |manager: &TaskManager| {
+            manager
+                .visible_pets(&config, &library)
+                .into_iter()
+                .map(|pet| (pet.id, pet.task.map(|task| task.task_id)))
+                .collect::<Vec<_>>()
+        };
+        for (id, agent) in [
+            ("c1", "codex"),
+            ("c2", "codex"),
+            ("a1", "antigravity"),
+            ("a2", "antigravity"),
+            ("c3", "codex"),
+            ("c4", "codex"),
+        ] {
+            let mut next = task(id, TaskState::Work);
+            next.agent_id = agent.into();
+            assert!(manager.apply(next, &config, &library));
+            if id == "c2" {
+                assert_eq!(
+                    order(&manager)
+                        .iter()
+                        .map(|(id, _)| id.as_str())
+                        .collect::<Vec<_>>(),
+                    ["slot-codex-0", "slot-antigravity-0", "clone-c2"]
+                );
+            }
+        }
+        let ids = |manager: &TaskManager| {
+            order(manager)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(&manager),
+            [
+                "slot-codex-0",
+                "slot-antigravity-0",
+                "clone-c2",
+                "clone-a2",
+                "clone-c3"
+            ]
+        );
+        let visible = manager.visible_pets(&config, &library);
+        assert_eq!((visible[4].badge, visible[4].overflow_count), (Some(3), 1));
+        assert!(manager.swap_tasks("c2", "a2"));
+        assert!(!manager.swap_tasks("c1", "a2"));
+        assert!(!manager.swap_tasks("c1", "a1"));
+        assert!(manager.swap_tasks("c1", "c2"));
+        assert_eq!(order(&manager)[0].1.as_deref(), Some("c2"));
+        assert_eq!(
+            ids(&manager),
+            [
+                "slot-codex-0",
+                "slot-antigravity-0",
+                "clone-a2",
+                "clone-c1",
+                "clone-c3"
+            ]
+        );
+        assert!(manager.remove("c2"));
+        assert_eq!(order(&manager)[0].1.as_deref(), Some("c1"));
+        assert_eq!(
+            ids(&manager),
+            [
+                "slot-codex-0",
+                "slot-antigravity-0",
+                "clone-a2",
+                "clone-c3",
+                "clone-c4"
+            ]
+        );
     }
 
     #[test]
@@ -388,5 +532,42 @@ mod tests {
         assert_eq!(pets[1].skin_id.as_deref(), Some("extra"));
         assert_eq!(pets[2].skin_id.as_deref(), Some("default"));
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn swapping_visible_clones_across_an_overflow_entry_preserves_admission() {
+        let config = Config {
+            max_pets: 2,
+            ..Config::default()
+        };
+        let library = SkinLibrary::default();
+        let mut manager = TaskManager::default();
+        for (id, agent) in [
+            ("c1", "codex"),
+            ("c2", "codex"),
+            ("c3", "codex"),
+            ("a1", "antigravity"),
+            ("a2", "antigravity"),
+        ] {
+            let mut next = task(id, TaskState::Work);
+            next.agent_id = agent.into();
+            manager.apply(next, &config, &library);
+        }
+        let visible = |manager: &TaskManager| {
+            manager
+                .visible_pets(&config, &library)
+                .into_iter()
+                .map(|pet| (pet.task.unwrap().task_id, pet.overflow_count))
+                .collect::<Vec<_>>()
+        };
+        let expected = |ids: [&str; 4]| {
+            ids.into_iter()
+                .enumerate()
+                .map(|(i, id)| (id.to_owned(), usize::from(i == 3)))
+                .collect::<Vec<_>>()
+        };
+        assert!(manager.swap_tasks("c2", "a2"));
+        assert_eq!(visible(&manager), expected(["a1", "c1", "a2", "c2"]));
+        assert!(manager.swap_tasks("c1", "c2"));
+        assert_eq!(visible(&manager), expected(["a1", "c2", "a2", "c1"]));
     }
 }

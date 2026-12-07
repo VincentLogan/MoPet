@@ -32,6 +32,7 @@ export interface DockConfig {
   breathe: boolean;
   mirrorLeft: boolean;
   hideFullscreen: boolean;
+  dragReorder: boolean;
 }
 
 export interface BehaviorConfig {

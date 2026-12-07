@@ -50,6 +50,7 @@ pub struct DockConfig {
     pub breathe: bool,
     pub mirror_left: bool,
     pub hide_fullscreen: bool,
+    pub drag_reorder: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -99,6 +100,7 @@ impl Default for DockConfig {
             breathe: true,
             mirror_left: true,
             hide_fullscreen: true,
+            drag_reorder: true,
         }
     }
 }
@@ -133,12 +135,7 @@ pub fn default_agent(agent_id: &str) -> AgentConfig {
     };
     AgentConfig {
         enabled: matches!(agent_id, "antigravity" | "codex"),
-        skin_id: if agent_id == "antigravity" {
-            "heterochromia"
-        } else {
-            "default"
-        }
-        .into(),
+        skin_id: "default".into(),
         quotes: quotes.iter().map(ToString::to_string).collect(),
         ..AgentConfig::default()
     }
@@ -227,6 +224,22 @@ pub fn data_dir() -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_dock_config_enables_drag_reordering_and_false_round_trips() {
+        let mut config: Config = serde_json::from_str(r#"{"dock":{"size":104}}"#).unwrap();
+        assert_eq!(config.dock.size, 104);
+        assert!(config.dock.drag_reorder);
+        config.dock.drag_reorder = false;
+        let value = serde_json::to_value(&config).unwrap();
+        assert_eq!(value["dock"]["dragReorder"], false);
+        assert!(
+            !serde_json::from_value::<Config>(value)
+                .unwrap()
+                .dock
+                .drag_reorder
+        );
+    }
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]

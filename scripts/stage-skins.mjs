@@ -29,6 +29,8 @@ const WHITELIST_FILES = new Set([
 ]);
 
 const EXCLUDED_SKIN_DIRS = new Set(['test', 'rainbow']);
+const DEFAULT_AGENTS = ['Gemini', 'ChatGPT', 'Claude', 'DeepSeek'];
+const DEFAULT_FRAMES = ['idle.webp', 'work.webp', 'wait.webp', 'xd.webp', 'grin.webp'];
 
 function cleanTarget() {
   fs.mkdirSync(targetDir, { recursive: true });
@@ -48,10 +50,33 @@ function isValidSkinDir(skinPath, name) {
   return fs.existsSync(idlePath) && fs.statSync(idlePath).isFile();
 }
 
+function stageDefaults() {
+  for (const agent of DEFAULT_AGENTS) {
+    for (const frame of DEFAULT_FRAMES) {
+      const source = path.join(assetsDir, agent, 'default', frame);
+      if (!fs.lstatSync(source, { throwIfNoEntry: false })?.isFile()) {
+        throw new Error(`Missing release skin frame: ${path.relative(rootDir, source)}`);
+      }
+    }
+  }
+  for (const agent of DEFAULT_AGENTS) {
+    const target = path.join(targetDir, agent, 'default');
+    fs.mkdirSync(target, { recursive: true });
+    for (const frame of DEFAULT_FRAMES) {
+      fs.copyFileSync(path.join(assetsDir, agent, 'default', frame), path.join(target, frame));
+    }
+  }
+  console.log(`[stage-skins] staged ${DEFAULT_AGENTS.length} default skins (${DEFAULT_AGENTS.length * DEFAULT_FRAMES.length} WebP frames)`);
+}
+
 function stageSkins() {
   cleanTarget();
   if (process.argv.includes('--clean')) {
     console.log('[stage-skins] cleaned resources/skins/ (kept .gitkeep)');
+    return;
+  }
+  if (!process.argv.includes('--all')) {
+    stageDefaults();
     return;
   }
   if (!fs.existsSync(assetsDir) || !fs.statSync(assetsDir).isDirectory()) {

@@ -38,6 +38,7 @@ pub struct LogAdapter<S: LogSession> {
     files: HashMap<PathBuf, Cursor<S>>,
     published: HashMap<String, Task>,
     started: u64,
+    work_idle_ms: Option<u64>,
     pub status: LogStatus,
 }
 
@@ -49,12 +50,18 @@ impl<S: LogSession> LogAdapter<S> {
             files: HashMap::new(),
             published: HashMap::new(),
             started,
+            work_idle_ms: None,
             status: LogStatus::Starting,
         }
     }
 
     pub fn with_root(mut self, root: PathBuf, cli: bool) -> Self {
         self.roots.push((root, cli));
+        self
+    }
+
+    pub fn with_work_idle_ms(mut self, timeout: u64) -> Self {
+        self.work_idle_ms = Some(timeout);
         self
     }
 
@@ -145,8 +152,13 @@ impl<S: LogSession> LogAdapter<S> {
                 .stamp
                 .map_or(0, |(_, modified)| epoch_ms(modified));
             let pid = task.window_hint.as_ref().and_then(|hint| hint.pid);
+            let idle_limit = if task.state == TaskState::Work {
+                self.work_idle_ms.unwrap_or(MAX_IDLE_MS)
+            } else {
+                MAX_IDLE_MS
+            };
             if task.state != TaskState::Grin
-                && now.saturating_sub(modified) > MAX_IDLE_MS
+                && now.saturating_sub(modified) >= idle_limit
                 && !pid.is_some_and(crate::platform::process_alive)
             {
                 continue;
@@ -447,6 +459,71 @@ mod tests {
             only_task(adapter.poll(t + 2000, |_| {})).state,
             TaskState::Grin
         );
+    }
+
+    #[test]
+    fn antigravity_interruptions_remove_the_turn_and_allow_a_new_user_input() {
+        let root = Fixture::new();
+        let t = now_ms();
+        let mut file = root.append_path("a/.system_generated/logs/transcript.jsonl");
+        let mut adapter =
+            LogAdapter::<antigravity::Antigravity>::new(root.0.clone(), antigravity::locate, t);
+        for (step, mut cancellation) in [
+            json!({"type":"GENERIC","status":"Canceled"}),
+            json!({"type":"USER_INPUT","status":"CANCELLED"}),
+            json!({"type":"TOOL_RESPONSE","status":"ABORTED"}),
+            json!({"type":"PLANNER_RESPONSE","status":"STOPPED"}),
+            json!({"type":"TOOL_RESULT","status":"INTERRUPTED"}),
+            json!({"type":"GENERIC","status":"PAUSED"}),
+            json!({"type":"PLANNER_RESPONSE","status":"DONE","content":"text","metadata":{"stop_reason":"EXECUTOR_USER_INTERRUPTED"}}),
+            json!({"type":"GENERIC","metadata":{"executor":{"cancelled":true}}}),
+        ].into_iter().enumerate() {
+            let time = t + (step as u64 * 1000);
+            line(&mut file, json!({"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":time,"content":"start"}));
+            assert_eq!(only_task(adapter.poll(time, |_| {})).state, TaskState::Work);
+            cancellation["created_at"] = json!(time + 1);
+            line(&mut file, json!({"step": cancellation}));
+            assert!(matches!(adapter.poll(time + 1, |_| {}).as_slice(), [AdapterEvent::Remove(id)] if id == "ag:a"));
+            line(&mut file, json!({"type":"PLANNER_RESPONSE","created_at":time+2,"status":"DONE","content":"late"}));
+            assert!(adapter.poll(time + 2, |_| {}).is_empty());
+        }
+    }
+
+    #[test]
+    fn antigravity_short_idle_limit_preserves_waiting_and_live_cli_work() {
+        let root = Fixture::new();
+        let t = now_ms();
+        for id in ["idle", "waiting", "cli"] {
+            let mut file =
+                root.append_path(&format!("{id}/.system_generated/logs/transcript.jsonl"));
+            line(
+                &mut file,
+                json!({"type":"USER_INPUT","created_at":t,"content":"start"}),
+            );
+            if id == "waiting" {
+                line(
+                    &mut file,
+                    json!({"type":"PLANNER_RESPONSE","status":"WAITING","created_at":t}),
+                );
+            }
+        }
+        let mut adapter =
+            LogAdapter::<antigravity::Antigravity>::new(root.0.clone(), antigravity::locate, t)
+                .with_work_idle_ms(180_000);
+        let bind = |tasks: &mut [(PathBuf, Task)]| {
+            for (_, task) in tasks
+                .iter_mut()
+                .filter(|(_, task)| task.task_id == "ag:cli")
+            {
+                task.source = "cli".into();
+                task.window_hint.as_mut().unwrap().pid = Some(std::process::id());
+            }
+        };
+        assert_eq!(adapter.poll(t, bind).len(), 3);
+        assert!(
+            matches!(adapter.poll(t + 181_000, bind).as_slice(), [AdapterEvent::Remove(id)] if id == "ag:idle")
+        );
+        assert_eq!(adapter.active_count(), 2);
     }
 
     #[test]

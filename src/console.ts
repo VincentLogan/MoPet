@@ -164,6 +164,8 @@ function renderDock({ dock }: Config, autostart: boolean) {
       ${settingRow('桌宠尺寸', slider('桌宠尺寸', 'dock.size', dock.size, 64, 140, 'px'))}
       ${settingRow('整体不透明度', slider('整体不透明度', 'dock.opacity', dock.opacity, 40, 100, '%'))}
       ${settingRow('桌宠间距', slider('桌宠间距', 'dock.gap', dock.gap, 0, 32, 'px'))}
+      ${settingRow('拖动单只桌宠互换位置', toggle('拖动单只桌宠互换位置', 'dock.dragReorder', dock.dragReorder),
+        '关闭后，拖动任意桌宠会移动整队。也可在总控制台用 ↑ / ↓ 调整主宠顺序。')}
       ${settingRow('界面主题', segments('dock.theme', [['dark', '深色星幕'], ['light', '浅色云瓷']], dock.theme))}
       ${settingRow('待机呼吸微动', toggle('待机呼吸微动', 'dock.breathe', dock.breathe))}
       ${settingRow('吸附左边缘时自动镜像朝向内侧', toggle('左侧自动镜像', 'dock.mirrorLeft', dock.mirrorLeft))}

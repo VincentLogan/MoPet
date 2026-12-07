@@ -13,6 +13,8 @@ use crate::{
     state::{Task, TaskState},
 };
 
+const WORK_IDLE_MS: u64 = 180_000;
+
 #[derive(Default)]
 pub struct Antigravity {
     conversation: bool,
@@ -29,7 +31,8 @@ pub fn adapter(home: &Path, now: u64) -> LogAdapter<Antigravity> {
             .map_or_else(|| home.join(".gemini/antigravity/brain"), PathBuf::from),
         locate,
         now,
-    );
+    )
+    .with_work_idle_ms(WORK_IDLE_MS);
     if desktop.is_none() {
         adapter = adapter.with_root(home.join(".gemini/antigravity-ide/brain"), false);
     }
@@ -53,14 +56,30 @@ pub fn locate(root: &Path) -> Vec<PathBuf> {
 }
 
 impl LogSession for Antigravity {
-    fn record(&mut self, row: &Value, path: &Path, modified: u64) {
-        let row = row
+    fn record(&mut self, record: &Value, path: &Path, modified: u64) {
+        let row = record
             .get("step")
             .filter(|step| step.is_object())
-            .unwrap_or(row);
+            .unwrap_or(record);
         let kind = row["type"].as_str().unwrap_or_default();
         let status = row["status"].as_str().unwrap_or_default();
-        let time = timestamp(&row["created_at"]).unwrap_or(modified);
+        let time = timestamp(&row["created_at"])
+            .or_else(|| timestamp(&record["created_at"]))
+            .unwrap_or(modified);
+        if is_interruption(status)
+            || is_interruption(record["status"].as_str().unwrap_or_default())
+            || has_interruption_metadata(record)
+        {
+            if self
+                .task
+                .as_ref()
+                .is_some_and(|task| time >= task.started_at)
+            {
+                self.task = None;
+                self.clock.reset();
+            }
+            return;
+        }
         if kind == "USER_INPUT" {
             let content = row["content"].as_str().unwrap_or_default();
             if !self.conversation
@@ -208,6 +227,39 @@ impl LogSession for Antigravity {
 
     fn task(&self) -> Option<Task> {
         self.task.clone()
+    }
+}
+
+fn is_interruption(status: &str) -> bool {
+    matches!(
+        status.trim().to_ascii_uppercase().as_str(),
+        "CANCELED" | "CANCELLED" | "ABORTED" | "STOPPED" | "INTERRUPTED" | "PAUSED"
+    )
+}
+
+fn has_interruption_metadata(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(key, value)| match key.as_str() {
+            "termination_reason"
+            | "executor_termination_reason"
+            | "latest_executor_termination_reason"
+            | "stop_reason"
+            | "terminationReason"
+            | "executorTerminationReason"
+            | "latestExecutorTerminationReason"
+            | "stopReason" => {
+                value.as_str().is_some_and(|reason| {
+                    reason
+                        .split(|ch: char| !ch.is_ascii_alphabetic())
+                        .any(is_interruption)
+                }) || (value.is_object() && has_interruption_metadata(value))
+            }
+            "canceled" | "cancelled" | "aborted" => value.as_bool() == Some(true),
+            "content" | "arguments" | "parameters" | "input" | "schema" => false,
+            _ => has_interruption_metadata(value),
+        }),
+        Value::Array(values) => values.iter().any(has_interruption_metadata),
+        _ => false,
     }
 }
 

@@ -5,25 +5,24 @@
 MoPet 是一款 Linux 桌宠。它把 AI 编程助手的思考、待确认和任务完成状态显示在屏幕边缘。做自己的事时可以随时看一眼，要接手时可以从桌宠卡片切回对应的应用或终端。
 
 - 支持 Antigravity 桌面端和 CLI、Codex 桌面端和 CLI、Claude Code、DeepSeek Harness。
-- 支持屏幕四边停靠、拖拽换位、多会话分身、开机自启和自定义皮肤。
+- 支持四边停靠、开机自启和自定义皮肤。单宠拖拽换位可关闭，新分身按加入顺序出现在队尾。
 - 任务完成后提示显示 8 秒，随后收起并释放桌宠位置。点击正文也可立即收起，并尝试回到对应会话。
+- Antigravity 手动暂停或取消时，桌宠结束本轮并回到待机。
 
 ## 安装
 
 当前安装包适用于 **Ubuntu 24.04 的 64 位 Intel / AMD 机器**，桌宠停靠和窗口跳转在 **X11** 会话下验证。用 `echo "$XDG_SESSION_TYPE"` 确认当前会话类型。Ubuntu 登录界面可从齿轮菜单选择「Ubuntu on Xorg」。
 
-1. 下载内置八套立绘的 [MoPet v0.1.0 测试包](https://github.com/VincentLogan/MoPet/releases/download/v0.1.0/MoPet_0.1.0_amd64_with_skins.deb)。
+1. 准备内置四套默认立绘的 MoPet v0.2.0 安装包 `MoPet_0.2.0_amd64.deb`。
 2. 在下载目录打开终端，运行以下命令。
 
    ```bash
-   sudo apt install ./MoPet_0.1.0_amd64_with_skins.deb
+   sudo apt install ./MoPet_0.2.0_amd64.deb
    ```
 
 3. 从系统应用菜单打开 **MoPet**，也可以在终端运行 `mopet`。
 
-覆盖同版本时，先从托盘菜单退出 MoPet，再运行 `sudo apt install --reinstall ./MoPet_0.1.0_amd64_with_skins.deb`。卸载可运行 `sudo apt remove mo-pet`。设置和自行导入的皮肤默认存放于 `~/.config/mopet/`。
-
-[发布页](https://github.com/VincentLogan/MoPet/releases/tag/v0.1.0)也提供使用内置颜文字的轻量包 `MoPet_0.1.0_amd64.deb`。
+升级前请先从托盘菜单退出 MoPet。覆盖同版本可运行 `sudo apt install --reinstall ./MoPet_0.2.0_amd64.deb`。卸载可运行 `sudo apt remove mo-pet`。设置和自行导入的皮肤默认存放于 `~/.config/mopet/`。
 
 ## 开始使用
 
@@ -33,9 +32,11 @@ MoPet 是一款 Linux 桌宠。它把 AI 编程助手的思考、待确认和任
 
 Codex 桌面会话会优先使用其官方链接打开具体对话。其他桌面客户端通过窗口定位返回应用。终端会话通过进程和窗口线索定位，遇到多个无法区分的窗口时会提示补充标题关键字。[Codex 官方命令说明](https://learn.chatgpt.com/docs/reference/commands)
 
-测试包内置八套立绘，可在「总控制台」按角色切换。
+在「外观与停靠」中关闭「拖动单只桌宠互换位置」，拖动任意一只就能移动整队。分身按加入顺序排在主宠之后，横排从右侧追加，竖排从底端追加。
 
-- **Antigravity**：异瞳星语、星语女仆、星夜睡衣、星海泳装、冬日星语。
+安装包内置四套默认立绘。
+
+- **Antigravity**：星曜猫娘。
 - **Codex**：紫晶小龙。
 - **Claude Code**：暖陶太阳花。
 - **DeepSeek Harness**：深海鲸鱼。
@@ -55,10 +56,10 @@ npm ci
 npm run tauri dev
 ```
 
-运行 `npm run package:deb` 可以构建安装包，产物位于 `src-tauri/target/release/bundle/deb/`。本地美术目录 `assets/` 属于可选资源，源码在没有该目录时也能运行和打包。
+本地 `assets/` 备齐四套 `default` 皮肤后，运行 `npm run package:deb` 构建发布包，产物位于 `src-tauri/target/release/bundle/deb/`。干净源码可直接运行开发版。要构建使用内置颜文字的安装包，先运行 `npm run stage:skins -- --clean`，再运行 `npm run tauri -- build --bundles deb`。
 
 ## 致谢与许可
 
 MoPet 的桌宠状态切换、摸头回弹和完成庆祝动效参考了 **Antigravity Observer（反重力观察窗）** 的 Gemini 猫娘桌宠。感谢作者 `yunjuanyunshu114-byte` 和项目贡献者。[Antigravity Observer](https://github.com/yunjuanyunshu114-byte/antigravity-observer)
 
-MoPet 源码采用 [MIT 许可证](LICENSE)，上游版权及许可证见 [第三方声明](THIRD_PARTY_NOTICES.md)。测试包内置立绘随 MoPet 提供，供本次测试使用。自行导入的皮肤按各自来源的许可使用。
+MoPet 源码采用 [MIT 许可证](LICENSE)，上游版权及许可证见 [第三方声明](THIRD_PARTY_NOTICES.md)。默认立绘随安装包提供，自行导入的皮肤按各自来源的许可使用。

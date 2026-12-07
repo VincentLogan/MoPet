@@ -148,6 +148,7 @@ fn read_name(dir: &Path) -> Option<String> {
 
 fn default_label<'a>(agent_id: &str, id: &'a str) -> &'a str {
     match (agent_id, id) {
+        ("antigravity", "default") => "星曜猫娘",
         ("antigravity", "heterochromia") => "异瞳星语",
         ("antigravity", "maid") => "星语女仆",
         ("antigravity", "sleepwear") => "星夜睡衣",

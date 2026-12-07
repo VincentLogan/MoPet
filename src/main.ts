@@ -357,6 +357,20 @@ function clearOrderPreview(gesture: Drag) {
   gesture.target = undefined;
 }
 
+function reorderAction(from: Pet, to: Pet) {
+  if (from.id === to.id) return;
+  const fromClone = from.id.startsWith('clone-');
+  const toClone = to.id.startsWith('clone-');
+  if (!fromClone && !toClone) {
+    return { command: 'swap_agents', from: from.agentId, to: to.agentId };
+  }
+  if ((fromClone && toClone) || from.agentId === to.agentId) {
+    if (from.task && to.task) {
+      return { command: 'swap_tasks', from: from.task.taskId, to: to.task.taskId };
+    }
+  }
+}
+
 function previewOrder(gesture: Drag, offset: number) {
   const layout = gesture.layout!;
   const { slots, vertical, origin, step } = layout;
@@ -364,19 +378,9 @@ function previewOrder(gesture: Drag, offset: number) {
   // Change slots only after crossing a neighbour's centre.
   const to = clamp(from + Math.trunc(offset / step), 0, slots.length - 1);
   const target = slots[to];
-  gesture.target = to === from ? undefined : target;
+  gesture.target = reorderAction(gesture.view.pet, target.pet) ? target : undefined;
   const ordered = [...slots];
-  const sourceAgent = gesture.view.pet.agentId;
-  const targetAgent = target.pet.agentId;
-  if (sourceAgent === targetAgent) {
-    [ordered[from], ordered[to]] = [ordered[to], ordered[from]];
-  } else {
-    const groups = [...new Set(slots.map((slot) => slot.pet.agentId))];
-    const a = groups.indexOf(sourceAgent);
-    const b = groups.indexOf(targetAgent);
-    [groups[a], groups[b]] = [groups[b], groups[a]];
-    ordered.sort((left, right) => groups.indexOf(left.pet.agentId) - groups.indexOf(right.pet.agentId));
-  }
+  if (gesture.target) [ordered[from], ordered[to]] = [ordered[to], ordered[from]];
   gesture.view.element.classList.add('reorder-picked');
   for (const [index, slot] of slots.entries()) {
     const delta = slot === gesture.view
@@ -405,7 +409,8 @@ function moveDrag(event: PointerEvent) {
     const length = vertical ? bounds.height : bounds.width;
     drag.layout = { vertical, bounds, size, slots, step: (length - size) / Math.max(1, slots.length - 1),
       origin: vertical ? bounds.top : bounds.left };
-    drag.mode = slots.length > 1 && slots.length === dock.childElementCount ? 'reorder' : 'group';
+    drag.mode = snapshot?.config.dock.dragReorder && slots.length > 1 && slots.length === dock.childElementCount
+      ? 'reorder' : 'group';
   }
   const { vertical, bounds, size } = drag.layout!;
   if (drag.mode === 'reorder') {
@@ -437,26 +442,20 @@ function endDrag(event: PointerEvent, snap: boolean) {
     return;
   }
   if (ended.mode === 'reorder') {
-    const target = ended.target;
-    if (snap && target) {
-      const other = target.pet;
-      const pet = view.pet;
-      const sameAgent = pet.agentId === other.agentId;
-      const from = sameAgent ? pet.task?.taskId : pet.agentId;
-      const to = sameAgent ? other.task?.taskId : other.agentId;
-      if (from && to) {
-        pendingOrder = ended;
-        void invoke(sameAgent ? 'swap_tasks' : 'swap_agents', { from, to })
-          .catch((error) => feedbackMessage(String(error)))
-          .finally(() => {
-            if (pendingOrder !== ended) return;
-            pendingOrder = undefined;
-            clearOrderPreview(ended);
-            queueInputRegions();
-          });
-        queueInputRegions();
-        return;
-      }
+    const action = snap && ended.target && reorderAction(view.pet, ended.target.pet);
+    if (action) {
+      const { command, from, to } = action;
+      pendingOrder = ended;
+      void invoke(command, { from, to })
+        .catch((error) => feedbackMessage(String(error)))
+        .finally(() => {
+          if (pendingOrder !== ended) return;
+          pendingOrder = undefined;
+          clearOrderPreview(ended);
+          queueInputRegions();
+        });
+      queueInputRegions();
+      return;
     }
     clearOrderPreview(ended);
     queueInputRegions();
@@ -716,7 +715,8 @@ function applySnapshot(updated: AppSnapshot) {
     clearOrderPreview(pendingOrder);
     pendingOrder = undefined;
   }
-  if (drag && (updated.suppressPets || slotsChanged || updated.config.dock.edge !== previous?.config.dock.edge)) {
+  if (drag && (updated.suppressPets || slotsChanged || updated.config.dock.edge !== previous?.config.dock.edge
+      || updated.config.dock.dragReorder !== previous?.config.dock.dragReorder)) {
     const interrupted = drag;
     drag = undefined;
     dock.classList.remove('dragging');
