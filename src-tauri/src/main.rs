@@ -578,19 +578,19 @@ fn start_adapters(app: AppHandle) {
         runtime.adapters.http_address = http_address;
         let _ = runtime.publish(&app, app.state::<AppState>().platform.autostart_enabled());
     }
-    start_log_adapter(
-        app.clone(),
-        LogAdapter::<antigravity::Antigravity>::new(
-            adapters::logs::root_from("MOPET_ANTIGRAVITY_DIR", &home, ".gemini/antigravity/brain"),
-            antigravity::locate,
-            now,
-        ),
-        |status| &mut status.antigravity,
-    );
+    start_log_adapter(app.clone(), antigravity::adapter(&home, now), |status| {
+        &mut status.antigravity
+    });
     start_log_adapter(
         app.clone(),
         LogAdapter::<codex::Codex>::new(
-            adapters::logs::root_from("MOPET_CODEX_DIR", &home, ".codex/sessions"),
+            adapters::logs::client_root(
+                "MOPET_CODEX_DIR",
+                "CODEX_HOME",
+                &home,
+                ".codex",
+                "sessions",
+            ),
             codex::locate,
             now,
         ),

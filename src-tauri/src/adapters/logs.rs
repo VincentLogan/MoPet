@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs::{self, File},
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -33,7 +33,7 @@ pub enum LogStatus {
 }
 
 pub struct LogAdapter<S: LogSession> {
-    pub root: PathBuf,
+    roots: Vec<(PathBuf, bool)>,
     locate: fn(&Path) -> Vec<PathBuf>,
     files: HashMap<PathBuf, Cursor<S>>,
     published: HashMap<String, Task>,
@@ -44,7 +44,7 @@ pub struct LogAdapter<S: LogSession> {
 impl<S: LogSession> LogAdapter<S> {
     pub fn new(root: PathBuf, locate: fn(&Path) -> Vec<PathBuf>, started: u64) -> Self {
         Self {
-            root,
+            roots: vec![(root, false)],
             locate,
             files: HashMap::new(),
             published: HashMap::new(),
@@ -53,26 +53,33 @@ impl<S: LogSession> LogAdapter<S> {
         }
     }
 
+    pub fn with_root(mut self, root: PathBuf, cli: bool) -> Self {
+        self.roots.push((root, cli));
+        self
+    }
+
     pub fn poll(
         &mut self,
         now: u64,
         bind: impl FnOnce(&mut [(PathBuf, Task)]),
     ) -> Vec<AdapterEvent> {
-        self.status = match fs::read_dir(&self.root) {
-            Ok(_) => LogStatus::Watching,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => LogStatus::Missing,
-            Err(_) => LogStatus::Unavailable,
-        };
-        let paths = if self.status == LogStatus::Watching {
-            (self.locate)(&self.root)
-                .into_iter()
-                .collect::<HashSet<_>>()
-        } else {
-            HashSet::new()
-        };
-        self.files.retain(|path, _| paths.contains(path));
+        self.status = LogStatus::Missing;
+        let mut paths = HashMap::new();
+        for (root, cli) in &self.roots {
+            match fs::read_dir(root) {
+                Ok(_) => {
+                    if self.status == LogStatus::Missing {
+                        self.status = LogStatus::Watching;
+                    }
+                    paths.extend((self.locate)(root).into_iter().map(|path| (path, *cli)));
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                Err(_) => self.status = LogStatus::Unavailable,
+            }
+        }
+        self.files.retain(|path, _| paths.contains_key(path));
         let mut tasks = Vec::new();
-        for path in paths {
+        for (path, cli) in paths {
             let Ok(meta) = fs::symlink_metadata(&path) else {
                 continue;
             };
@@ -90,6 +97,9 @@ impl<S: LogSession> LogAdapter<S> {
                 continue;
             }
             if let Some(mut task) = entry.session.task() {
+                if cli {
+                    task.source = "cli".into();
+                }
                 // Always stage an ended turn so it can replace a live task, but only
                 // display unread completions from this application run.
                 if task.state == TaskState::Grin
@@ -406,6 +416,83 @@ mod tests {
         };
         assert!(events.next().is_none());
         *task
+    }
+
+    #[test]
+    fn antigravity_cli_is_read_even_if_the_desktop_directory_is_missing() {
+        let root = Fixture::new();
+        let t = now_ms();
+        let mut file = root.append_path("cli/terminal/.system_generated/logs/transcript.jsonl");
+        line(
+            &mut file,
+            json!({"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":t,"content":"<USER_REQUEST>terminal input</USER_REQUEST>"}),
+        );
+        let mut adapter = LogAdapter::<antigravity::Antigravity>::new(
+            root.0.join("desktop"),
+            antigravity::locate,
+            t,
+        )
+        .with_root(root.0.join("cli"), true);
+        let task = only_task(adapter.poll(t, |_| {}));
+        assert_eq!(adapter.status, LogStatus::Watching);
+        assert_eq!(
+            (task.source.as_str(), task.title.as_str(), task.state),
+            ("cli", "terminal input", TaskState::Work)
+        );
+        line(
+            &mut file,
+            json!({"type":"PLANNER_RESPONSE","created_at":t+2000,"status":"DONE","content":"finished"}),
+        );
+        assert_eq!(
+            only_task(adapter.poll(t + 2000, |_| {})).state,
+            TaskState::Grin
+        );
+    }
+
+    #[test]
+    fn codex_tui_reads_response_item_input_without_treating_context_as_a_prompt() {
+        let root = Fixture::new();
+        let t = now_ms();
+        let mut file = root.append_path("2026/12/07/rollout-cli.jsonl");
+        line(
+            &mut file,
+            json!({"type":"session_meta","payload":{"id":"terminal","source":"vscode","originator":"codex-tui","cwd":"/tmp/Example"}}),
+        );
+        let user = |time, text| json!({"type":"response_item","timestamp":time,"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":text}]}});
+        line(
+            &mut file,
+            user(
+                t,
+                "<environment_context>private work dir</environment_context>",
+            ),
+        );
+        let mut adapter = LogAdapter::<codex::Codex>::new(root.0.clone(), codex::locate, t);
+        assert!(adapter.poll(t, |_| {}).is_empty());
+        line(&mut file, user(t + 100, "Check the terminal"));
+        let task = only_task(adapter.poll(t + 100, |_| {}));
+        assert_eq!(
+            (task.source.as_str(), task.title.as_str(), task.state),
+            ("cli", "Check the terminal", TaskState::Work)
+        );
+        line(
+            &mut file,
+            json!({"type":"event_msg","timestamp":t+150,"payload":{"type":"task_started","turn_id":"first"}}),
+        );
+        assert!(adapter.poll(t + 150, |_| {}).is_empty());
+        line(
+            &mut file,
+            user(t + 200, "# AGENTS.md instructions for /tmp/Example"),
+        );
+        assert!(adapter.poll(t + 200, |_| {}).is_empty());
+        line(
+            &mut file,
+            json!({"type":"event_msg","timestamp":t+1800,"payload":{"type":"task_complete","turn_id":"first"}}),
+        );
+        let task = only_task(adapter.poll(t + 1800, |_| {}));
+        assert_eq!(
+            (task.started_at, task.title.as_str(), task.state),
+            (t + 100, "Check the terminal", TaskState::Grin)
+        );
     }
 
     #[test]

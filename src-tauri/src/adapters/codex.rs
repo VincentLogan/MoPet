@@ -39,6 +39,39 @@ pub fn locate(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+fn prompt_text(text: &str) -> bool {
+    let text = text.trim();
+    !text.is_empty()
+        && ![
+            "<environment_context>",
+            "<user_instructions>",
+            "<permissions instructions>",
+            "<collaboration_mode>",
+            "<skill>",
+            "# AGENTS.md instructions",
+        ]
+        .iter()
+        .any(|prefix| text.starts_with(prefix))
+}
+
+fn user_prompt(kind: &str, phase: &str, payload: &Value) -> Option<String> {
+    let text = if phase == "user_message" {
+        payload["message"]
+            .as_str()
+            .filter(|text| prompt_text(text))?
+    } else if kind == "response_item" && phase == "message" && payload["role"] == "user" {
+        payload["content"].as_array()?.iter().find_map(|block| {
+            (block["type"] == "input_text")
+                .then(|| block["text"].as_str())
+                .flatten()
+                .filter(|text| prompt_text(text))
+        })?
+    } else {
+        return None;
+    };
+    Some(preview(text, 40))
+}
+
 impl LogSession for Codex {
     fn record(&mut self, row: &Value, _file: &Path, modified: u64) {
         let payload = &row["payload"];
@@ -73,7 +106,12 @@ impl LogSession for Codex {
             self.source = match payload["source"].as_str() {
                 Some("cli" | "exec" | "tui") => "cli",
                 _ if origin.contains("desktop") => "desktop",
-                _ if origin.contains("cli") || origin.contains("tui") => "cli",
+                _ if origin.contains("cli")
+                    || origin.contains("tui")
+                    || origin.contains("exec") =>
+                {
+                    "cli"
+                }
                 _ => "desktop",
             };
             self.window = payload["context_window"].as_u64();
@@ -93,13 +131,24 @@ impl LogSession for Codex {
             }
             return;
         }
-        if phase == "task_started"
-            || phase == "turn_started"
-            || (phase == "user_message"
-                && self
-                    .task
-                    .as_ref()
-                    .is_none_or(|task| task.state == TaskState::Grin))
+        let title = user_prompt(kind, phase, payload);
+        let explicit_start = matches!(phase, "task_started" | "turn_started");
+        if explicit_start
+            && self.turn.is_none()
+            && self.task.as_ref().is_some_and(|task| {
+                task.state == TaskState::Work
+                    && task.title != "Codex 任务"
+                    && event_time.abs_diff(task.started_at) <= 2_000
+            })
+        {
+            self.turn = turn.map(str::to_owned);
+            self.window = payload["model_context_window"].as_u64().or(self.window);
+        } else if explicit_start
+            || (title.is_some()
+                && self.task.as_ref().is_none_or(|task| {
+                    task.state == TaskState::Grin
+                        && !(turn.is_some() && self.turn.as_deref() == turn)
+                }))
         {
             let started = timestamp(&payload["started_at"]).unwrap_or(event_time);
             let started = self
@@ -160,6 +209,9 @@ impl LogSession for Codex {
         if task.state == TaskState::Grin {
             return;
         }
+        if let Some(title) = title {
+            task.title = title;
+        }
         if kind == "response_item" {
             match (phase, payload["name"].as_str()) {
                 (
@@ -192,9 +244,6 @@ impl LogSession for Codex {
         }
         match phase {
             "user_message" => {
-                if let Some(text) = payload["message"].as_str() {
-                    task.title = preview(text, 40);
-                }
                 if task.state == TaskState::Wait {
                     self.clock.advance(task, TaskState::Work, event_time);
                 }

@@ -10,8 +10,8 @@ export type Frame = 'idle' | 'xd' | TaskState;
 export const AGENTS: Record<AgentId, { name: string; petName: string }> = {
   antigravity: { name: 'Antigravity', petName: 'Gemini 猫娘' },
   codex: { name: 'Codex', petName: 'GPT 小龙娘' },
-  claude: { name: 'Claude Code', petName: 'Claude 太阳花娘' },
-  deepseek: { name: 'DeepSeek', petName: 'DeepSeek 鲸鱼娘' },
+  claude: { name: 'Claude Code', petName: 'Claude 大小姐' },
+  deepseek: { name: 'DeepSeek', petName: 'DeepSeek 大肥鱼' },
 };
 
 export interface AgentConfig {

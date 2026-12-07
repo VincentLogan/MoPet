@@ -5,7 +5,9 @@ use std::{
 
 use serde_json::Value;
 
-use super::logs::{percent, preview, timestamp, workspace_name, LogSession, RoundClock};
+use super::logs::{
+    percent, preview, timestamp, workspace_name, LogAdapter, LogSession, RoundClock,
+};
 use crate::{
     platform::WindowHint,
     state::{Task, TaskState},
@@ -16,6 +18,28 @@ pub struct Antigravity {
     conversation: bool,
     task: Option<Task>,
     clock: RoundClock,
+}
+
+pub fn adapter(home: &Path, now: u64) -> LogAdapter<Antigravity> {
+    let desktop = std::env::var_os("MOPET_ANTIGRAVITY_DIR").filter(|path| !path.is_empty());
+    let cli = std::env::var_os("MOPET_ANTIGRAVITY_CLI_DIR").filter(|path| !path.is_empty());
+    let mut adapter = LogAdapter::new(
+        desktop
+            .as_ref()
+            .map_or_else(|| home.join(".gemini/antigravity/brain"), PathBuf::from),
+        locate,
+        now,
+    );
+    if desktop.is_none() {
+        adapter = adapter.with_root(home.join(".gemini/antigravity-ide/brain"), false);
+    }
+    if desktop.is_none() || cli.is_some() {
+        adapter = adapter.with_root(
+            cli.map_or_else(|| home.join(".gemini/antigravity-cli/brain"), PathBuf::from),
+            true,
+        );
+    }
+    adapter
 }
 
 pub fn locate(root: &Path) -> Vec<PathBuf> {

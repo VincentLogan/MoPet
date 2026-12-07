@@ -13,6 +13,7 @@ type Region = { x: number; y: number; width: number; height: number };
 type RegionPayload = { regions: Region[]; viewportWidth: number; viewportHeight: number };
 type DockPosition = { edge: Edge; position: number };
 type Popover = { petId: string; stage: 'info' | 'quote'; quote?: string; signature?: string };
+type CompletionDismissal = { startedAt: number; timer: number };
 type PetView = {
   element: HTMLDivElement;
   button: HTMLButtonElement;
@@ -53,6 +54,8 @@ const loadPetFrames = createPetFrameLoader();
 const quoteIndex = new Map<AgentId, number>();
 const states = { idle: '待机', work: '思考中', wait: '待确认', grin: '已完成' };
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const completionDismissals = new Map<string, CompletionDismissal>();
+const COMPLETION_CLOSE_MS = 3000;
 let celebrations = new Map<string, number>();
 let petSize = 0;
 let snapshot: AppSnapshot | undefined;
@@ -643,6 +646,26 @@ function renderPopover() {
   queueInputRegions();
 }
 
+function acknowledgeCompletion(task: Task) {
+  const existing = completionDismissals.get(task.taskId);
+  if (existing?.startedAt === task.startedAt) return;
+  if (existing) window.clearTimeout(existing.timer);
+  const timer = window.setTimeout(() => {
+    completionDismissals.delete(task.taskId);
+    const current = snapshot?.tasks.find(({ taskId }) => taskId === task.taskId) ?? null;
+    if (current?.state !== 'grin' || !sameRound(current, task)) return;
+    const visible = [...pets.values()].find((view) => sameRound(view.pet.task, task));
+    if (visible) {
+      if (active?.petId === visible.pet.id && active.stage === 'info') closePopover();
+      retireFinished(visible);
+    } else {
+      void invoke('dismiss_task', { taskId: task.taskId, startedAt: task.startedAt })
+        .catch((error) => feedbackMessage(String(error)));
+    }
+  }, COMPLETION_CLOSE_MS);
+  completionDismissals.set(task.taskId, { startedAt: task.startedAt, timer });
+}
+
 async function focusPet(view: PetView) {
   const task = view.pet.task;
   if (focusPending) return;
@@ -652,11 +675,13 @@ async function focusPet(view: PetView) {
     const result = await invoke<{ focused: boolean; launched: boolean; message: string }>(
       task ? 'focus_task' : 'focus_agent', task ? { taskId: task.taskId } : { agentId: view.pet.agentId },
     );
-    if ((result.focused || result.launched) && active === opening) closePopover();
-    if (!result.focused) feedbackMessage(result.message);
-    if (result.focused && task && sameRound(view.pet.task, task) && view.pet.task?.state === 'grin') {
-      retireFinished(view);
+    const current = task ? snapshot?.tasks.find(({ taskId }) => taskId === task.taskId) ?? null : null;
+    if (result.focused && current?.state === 'grin' && sameRound(current, task) && !view.retiring) {
+      acknowledgeCompletion(current);
+    } else if ((result.focused || result.launched) && active === opening) {
+      closePopover();
     }
+    if (!result.focused) feedbackMessage(result.message);
   } catch (error) {
     feedbackMessage(String(error));
   } finally {
@@ -667,6 +692,11 @@ async function focusPet(view: PetView) {
 function retireFinished(view: PetView) {
   const task = view.pet.task;
   if (!task || view.retiring) return;
+  const dismissal = completionDismissals.get(task.taskId);
+  if (dismissal?.startedAt === task.startedAt) {
+    window.clearTimeout(dismissal.timer);
+    completionDismissals.delete(task.taskId);
+  }
   view.retiring = true;
   view.element.classList.add('retiring');
   queueInputRegions();

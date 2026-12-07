@@ -76,6 +76,7 @@ fn mux_from_environ(bytes: &[u8]) -> Option<Mux> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum CliAgent {
+    Antigravity,
     Codex,
     Claude,
     DeepSeek,
@@ -84,6 +85,7 @@ enum CliAgent {
 impl CliAgent {
     fn from_id(id: &str) -> Option<Self> {
         match id {
+            "antigravity" => Some(Self::Antigravity),
             "codex" => Some(Self::Codex),
             "claude" => Some(Self::Claude),
             "deepseek" => Some(Self::DeepSeek),
@@ -93,6 +95,7 @@ impl CliAgent {
 
     fn executable(name: &str) -> Option<Self> {
         match name {
+            "agy" | "antigravity-cli" | "antigravity-cl" => Some(Self::Antigravity),
             "claude" | "claude-code" => Some(Self::Claude),
             "dsh" | "deepseek" | "deepseek-harness" | "deepseek-harnes" => Some(Self::DeepSeek),
             "codex-desktop" | "codex-app-server" => None,
@@ -267,6 +270,7 @@ fn bindings(tasks: &[(PathBuf, Task)], candidates: &[Candidate]) -> Vec<(usize, 
     let mut links = Vec::new();
     let mut bound = HashSet::new();
     let mut fallback: HashMap<_, Vec<_>> = HashMap::new();
+    let mut agy_without_workspace = Vec::new();
     for (index, (file, task)) in tasks
         .iter()
         .enumerate()
@@ -293,6 +297,8 @@ fn bindings(tasks: &[(PathBuf, Task)], candidates: &[Candidate]) -> Vec<(usize, 
                     .entry((agent, canonical(Path::new(cwd))))
                     .or_default()
                     .push((index, task.updated_at));
+            } else if agent == CliAgent::Antigravity {
+                agy_without_workspace.push(index);
             }
         }
     }
@@ -312,6 +318,16 @@ fn bindings(tasks: &[(PathBuf, Task)], candidates: &[Candidate]) -> Vec<(usize, 
             .filter(|pid| !bound.contains(pid));
         if let (Some(pid), None) = (pids.next(), pids.next()) {
             links.push((index, *pid));
+            bound.insert(*pid);
+        }
+    }
+    // agy transcripts may omit cwd. Bind only a single unmatched round and terminal process.
+    if let [index] = agy_without_workspace.as_slice() {
+        let mut processes = candidates.iter().filter(|candidate| {
+            candidate.agent == CliAgent::Antigravity && !bound.contains(&candidate.pid)
+        });
+        if let (Some(candidate), None) = (processes.next(), processes.next()) {
+            links.push((*index, candidate.pid));
         }
     }
     links
@@ -322,6 +338,16 @@ fn set_pid(task: &mut Task, pid: u32) {
         return;
     };
     hint.pid = Some(pid);
+    if task.agent_id == "antigravity" && hint.workspace_path.is_none() {
+        if let Ok(cwd) = fs::read_link(format!("/proc/{pid}/cwd")) {
+            if task.project_name == "Antigravity" {
+                if let Some(name) = cwd.file_name().and_then(|name| name.to_str()) {
+                    task.project_name = name.into();
+                }
+            }
+            hint.workspace_path = cwd.to_str().map(str::to_owned);
+        }
+    }
     if hint.detect_cli && task.source != "cli" {
         task.source = "cli".into();
     }
