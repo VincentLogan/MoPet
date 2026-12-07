@@ -130,8 +130,8 @@ function renderAgentCards(view: AppSnapshot) {
       </article>`;
     }).join('')}
     <article class="panel-card">
-      ${settingRow('完成态分身退场时机', segments('autoRetireSec', [[0, '跳转后关闭'], [180, '3 分钟自动收起']], config.autoRetireSec ?? 0),
-        '完成后保持显示，直到跳转成功或手动关闭')}
+      ${settingRow('完成态分身退场时机', segments('autoRetireSec', [[0, '手动收起'], [180, '3 分钟自动退场']], config.autoRetireSec ?? 0),
+        '完成卡显示 8 秒。点击卡片或关闭按钮可收起卡片并让分身退场。')}
       ${settingRow('单 Agent 最大同屏桌宠数', slider('单 Agent 最大同屏桌宠数', 'maxPets', config.maxPets, 1, 8, ' 只'),
         '超出数量显示 +N 角标')}
     </article>`;

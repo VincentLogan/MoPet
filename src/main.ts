@@ -12,8 +12,13 @@ import './overlay.css';
 type Region = { x: number; y: number; width: number; height: number };
 type RegionPayload = { regions: Region[]; viewportWidth: number; viewportHeight: number };
 type DockPosition = { edge: Edge; position: number };
-type Popover = { petId: string; stage: 'info' | 'quote'; quote?: string; signature?: string };
-type CompletionDismissal = { startedAt: number; timer: number };
+type Popover = {
+  petId: string;
+  stage: 'info' | 'quote';
+  quote?: string;
+  signature?: string;
+  completion?: { task: Task; shownAt: number };
+};
 type PetView = {
   element: HTMLDivElement;
   button: HTMLButtonElement;
@@ -54,8 +59,7 @@ const loadPetFrames = createPetFrameLoader();
 const quoteIndex = new Map<AgentId, number>();
 const states = { idle: '待机', work: '思考中', wait: '待确认', grin: '已完成' };
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const completionDismissals = new Map<string, CompletionDismissal>();
-const COMPLETION_CLOSE_MS = 3000;
+const COMPLETION_CLOSE_MS = 8000;
 let celebrations = new Map<string, number>();
 let petSize = 0;
 let snapshot: AppSnapshot | undefined;
@@ -535,7 +539,7 @@ function openPopover(view: PetView, stage: Popover['stage']) {
   renderPopover();
 }
 
-function startCountdown(line: HTMLDivElement, milliseconds: number) {
+function startCountdown(line: HTMLDivElement, milliseconds: number, elapsed?: number) {
   countdown?.cancel();
   countdown = undefined;
   if (!milliseconds) {
@@ -546,7 +550,8 @@ function startCountdown(line: HTMLDivElement, milliseconds: number) {
     { transform: 'scaleX(1)' }, { transform: 'scaleX(0)' },
   ], { duration: milliseconds, fill: 'forwards' });
   countdown = animation;
-  if (popover.matches(':hover')) animation.pause();
+  if (elapsed !== undefined) animation.currentTime = Math.min(elapsed, milliseconds);
+  else if (popover.matches(':hover')) animation.pause();
   animation.onfinish = () => {
     if (countdown === animation) closePopover();
   };
@@ -590,7 +595,7 @@ function infoCard(view: PetView, showTimer: boolean) {
   dismiss.setAttribute('aria-label', '关闭');
   dismiss.addEventListener('click', () => {
     closePopover();
-    if (view.pet.task?.state === 'grin') retireFinished(view);
+    if (task?.state === 'grin') retireFinished(view, task);
   });
   right.append(element('span', `state-tag ${state}`, states[state]), dismiss);
   head.append(identity, right);
@@ -608,7 +613,7 @@ function infoCard(view: PetView, showTimer: boolean) {
   }
   const action = element('button', 'card-action');
   action.type = 'button';
-  action.setAttribute('aria-label', `打开 ${task?.title ?? AGENTS[pet.agentId].name}`);
+  action.setAttribute('aria-label', state === 'grin' ? '查看任务并关闭完成提示' : `打开 ${task?.title ?? AGENTS[pet.agentId].name}`);
   action.addEventListener('click', () => { void focusPet(view); });
   card.append(action);
   return card;
@@ -630,6 +635,14 @@ function renderPopover() {
     return;
   }
   const behavior = snapshot.config.behavior;
+  const task = active.stage === 'info' ? view.pet.task : null;
+  if (task?.state === 'grin') {
+    if (!sameRound(task, active.completion?.task ?? null)) {
+      active.completion = { task, shownAt: performance.now() };
+    }
+  } else {
+    active.completion = undefined;
+  }
   const signature = JSON.stringify([active.stage, view.pet.task, behavior.showTimer, behavior.autoHideSec]);
   if (active.signature !== signature) {
     active.signature = signature;
@@ -641,44 +654,28 @@ function renderPopover() {
     popover.hidden = false;
     applyAccent(popover, view.pet.agentId);
     popover.replaceChildren(card);
-    startCountdown(line, (behavior.autoHideSec ?? 0) * 1000);
+    const completion = active.completion;
+    if (completion) startCountdown(line, COMPLETION_CLOSE_MS, performance.now() - completion.shownAt);
+    else startCountdown(line, (behavior.autoHideSec ?? 0) * 1000);
   }
   queueInputRegions();
 }
 
-function acknowledgeCompletion(task: Task) {
-  const existing = completionDismissals.get(task.taskId);
-  if (existing?.startedAt === task.startedAt) return;
-  if (existing) window.clearTimeout(existing.timer);
-  const timer = window.setTimeout(() => {
-    completionDismissals.delete(task.taskId);
-    const current = snapshot?.tasks.find(({ taskId }) => taskId === task.taskId) ?? null;
-    if (current?.state !== 'grin' || !sameRound(current, task)) return;
-    const visible = [...pets.values()].find((view) => sameRound(view.pet.task, task));
-    if (visible) {
-      if (active?.petId === visible.pet.id && active.stage === 'info') closePopover();
-      retireFinished(visible);
-    } else {
-      void invoke('dismiss_task', { taskId: task.taskId, startedAt: task.startedAt })
-        .catch((error) => feedbackMessage(String(error)));
-    }
-  }, COMPLETION_CLOSE_MS);
-  completionDismissals.set(task.taskId, { startedAt: task.startedAt, timer });
-}
-
 async function focusPet(view: PetView) {
   const task = view.pet.task;
-  if (focusPending) return;
+  const completed = task?.state === 'grin' ? task : null;
   const opening = active;
+  if (completed) closePopover();
+  if (focusPending) {
+    if (completed) retireFinished(view, completed);
+    return;
+  }
   focusPending = true;
   try {
     const result = await invoke<{ focused: boolean; launched: boolean; message: string }>(
       task ? 'focus_task' : 'focus_agent', task ? { taskId: task.taskId } : { agentId: view.pet.agentId },
     );
-    const current = task ? snapshot?.tasks.find(({ taskId }) => taskId === task.taskId) ?? null : null;
-    if (result.focused && current?.state === 'grin' && sameRound(current, task) && !view.retiring) {
-      acknowledgeCompletion(current);
-    } else if ((result.focused || result.launched) && active === opening) {
+    if (!completed && (result.focused || result.launched) && active === opening) {
       closePopover();
     }
     if (!result.focused) feedbackMessage(result.message);
@@ -686,17 +683,12 @@ async function focusPet(view: PetView) {
     feedbackMessage(String(error));
   } finally {
     focusPending = false;
+    if (completed) retireFinished(view, completed);
   }
 }
 
-function retireFinished(view: PetView) {
-  const task = view.pet.task;
-  if (!task || view.retiring) return;
-  const dismissal = completionDismissals.get(task.taskId);
-  if (dismissal?.startedAt === task.startedAt) {
-    window.clearTimeout(dismissal.timer);
-    completionDismissals.delete(task.taskId);
-  }
+function retireFinished(view: PetView, task: Task) {
+  if (view.retiring || view.pet.task?.state !== 'grin' || !sameRound(view.pet.task, task)) return;
   view.retiring = true;
   view.element.classList.add('retiring');
   queueInputRegions();
@@ -782,8 +774,12 @@ function applySnapshot(updated: AppSnapshot) {
   queueInputRegions();
 }
 
-popover.addEventListener('mouseenter', () => countdown?.pause());
-popover.addEventListener('mouseleave', () => countdown?.play());
+popover.addEventListener('mouseenter', () => {
+  if (!active?.completion) countdown?.pause();
+});
+popover.addEventListener('mouseleave', () => {
+  if (!active?.completion) countdown?.play();
+});
 popover.addEventListener('contextmenu', (event) => event.preventDefault());
 window.addEventListener('resize', () => {
   placeDock();
