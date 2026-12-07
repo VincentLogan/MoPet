@@ -8,21 +8,22 @@ MoPet 是一款 Linux 桌宠。它把 AI 编程助手的思考、待确认和任
 - 支持四边停靠、开机自启和自定义皮肤。单宠拖拽换位可关闭，新分身按加入顺序出现在队尾。
 - 任务完成后提示显示 8 秒，随后收起并释放桌宠位置。点击正文也可立即收起，并尝试回到对应会话。
 - Antigravity 手动暂停或取消时，桌宠结束本轮并回到待机。
+- Antigravity 的 `/compact` 结束后，桌宠会显示完成提示。Antigravity 和 Codex 的信息卡支持显示剩余额度。
 
 ## 安装
 
 当前安装包适用于 **Ubuntu 24.04 的 64 位 Intel / AMD 机器**，桌宠停靠和窗口跳转在 **X11** 会话下验证。用 `echo "$XDG_SESSION_TYPE"` 确认当前会话类型。Ubuntu 登录界面可从齿轮菜单选择「Ubuntu on Xorg」。
 
-1. 准备内置四套默认立绘的 MoPet v0.2.0 安装包 `MoPet_0.2.0_amd64.deb`。
+1. 下载内置四套默认立绘的 [MoPet v0.3.0 安装包](https://github.com/VincentLogan/MoPet/releases/download/v0.3.0/MoPet_0.3.0_amd64.deb)。
 2. 在下载目录打开终端，运行以下命令。
 
    ```bash
-   sudo apt install ./MoPet_0.2.0_amd64.deb
+   sudo apt install ./MoPet_0.3.0_amd64.deb
    ```
 
 3. 从系统应用菜单打开 **MoPet**，也可以在终端运行 `mopet`。
 
-升级前请先从托盘菜单退出 MoPet。覆盖同版本可运行 `sudo apt install --reinstall ./MoPet_0.2.0_amd64.deb`。卸载可运行 `sudo apt remove mo-pet`。设置和自行导入的皮肤默认存放于 `~/.config/mopet/`。
+升级前请先从托盘菜单退出 MoPet。覆盖同版本可运行 `sudo apt install --reinstall ./MoPet_0.3.0_amd64.deb`。卸载可运行 `sudo apt remove mo-pet`。设置和自行导入的皮肤默认存放于 `~/.config/mopet/`。
 
 ## 开始使用
 
@@ -33,6 +34,8 @@ MoPet 是一款 Linux 桌宠。它把 AI 编程助手的思考、待确认和任
 Codex 桌面会话会优先使用其官方链接打开具体对话。其他桌面客户端通过窗口定位返回应用。终端会话通过进程和窗口线索定位，遇到多个无法区分的窗口时会提示补充标题关键字。[Codex 官方命令说明](https://learn.chatgpt.com/docs/reference/commands)
 
 在「外观与停靠」中关闭「拖动单只桌宠互换位置」，拖动任意一只就能移动整队。分身按加入顺序排在主宠之后，横排从右侧追加，竖排从底端追加。
+
+在「交互与台词 → 用量与额度展示」可选择额度窗口，并设置刷新频率。默认每 2 分钟刷新，关闭开关会停止额度查询。Antigravity 通过官方 `agy` 查询，Codex 从本机的会话日志读取额度。信息卡显示客户端实际提供的窗口。
 
 安装包内置四套默认立绘。
 
