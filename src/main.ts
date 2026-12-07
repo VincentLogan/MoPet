@@ -17,7 +17,7 @@ type Popover = {
   stage: 'info' | 'quote';
   quote?: string;
   signature?: string;
-  completion?: { task: Task; shownAt: number };
+  completion?: Task;
 };
 type PetView = {
   element: HTMLDivElement;
@@ -611,19 +611,24 @@ function infoCard(view: PetView, showTimer: boolean) {
     card.append(meta);
     if (task.contextPct != null) card.append(contextRow(task.contextPct));
   }
+  card.append(jumpButton(view, state === 'grin' ? '查看任务并关闭完成提示' : `打开 ${task?.title ?? AGENTS[pet.agentId].name}`));
+  return card;
+}
+
+function jumpButton(view: PetView, label: string) {
   const action = element('button', 'card-action');
   action.type = 'button';
-  action.setAttribute('aria-label', state === 'grin' ? '查看任务并关闭完成提示' : `打开 ${task?.title ?? AGENTS[pet.agentId].name}`);
+  action.setAttribute('aria-label', label);
   action.addEventListener('click', () => { void focusPet(view); });
-  card.append(action);
-  return card;
+  return action;
 }
 
 function quoteBubble(view: PetView, quote: string) {
   const bubble = element('div', 'easter-bubble');
   const head = element('div', 'easter-head');
   head.append(element('span', '', `✦ ${AGENTS[view.pet.agentId].petName}`), element('span', '', '♪'));
-  bubble.append(head, element('div', 'easter-text', quote), element('span', 'easter-tail'));
+  const label = view.pet.task?.title ?? AGENTS[view.pet.agentId].name;
+  bubble.append(head, element('div', 'easter-text', quote), element('span', 'easter-tail'), jumpButton(view, `打开 ${label}`));
   return bubble;
 }
 
@@ -636,26 +641,25 @@ function renderPopover() {
   }
   const behavior = snapshot.config.behavior;
   const task = active.stage === 'info' ? view.pet.task : null;
-  if (task?.state === 'grin') {
-    if (!sameRound(task, active.completion?.task ?? null)) {
-      active.completion = { task, shownAt: performance.now() };
-    }
-  } else {
-    active.completion = undefined;
+  if (active.completion && (task?.state !== 'grin' || !sameRound(task, active.completion))) {
+    closePopover();
+    return;
   }
-  const signature = JSON.stringify([active.stage, view.pet.task, behavior.showTimer, behavior.autoHideSec]);
+  active.completion = task?.state === 'grin' ? task : undefined;
+  const deadline = active.completion ? view.pet.completionDeadline : null;
+  const signature = JSON.stringify([active.stage, view.pet.task, deadline, behavior.showTimer, behavior.autoHideSec]);
   if (active.signature !== signature) {
     active.signature = signature;
     const card = active.stage === 'info'
       ? infoCard(view, behavior.showTimer)
       : quoteBubble(view, active.quote ?? '');
     const line = element('div', 'auto-close-line');
+    line.setAttribute('aria-hidden', 'true');
     card.append(line);
     popover.hidden = false;
     applyAccent(popover, view.pet.agentId);
     popover.replaceChildren(card);
-    const completion = active.completion;
-    if (completion) startCountdown(line, COMPLETION_CLOSE_MS, performance.now() - completion.shownAt);
+    if (deadline != null) startCountdown(line, COMPLETION_CLOSE_MS, Math.max(0, Date.now() + COMPLETION_CLOSE_MS - deadline));
     else startCountdown(line, (behavior.autoHideSec ?? 0) * 1000);
   }
   queueInputRegions();
@@ -759,7 +763,9 @@ function applySnapshot(updated: AppSnapshot) {
   if (previous && !updated.suppressPets && !config.behavior.doNotDisturb && !drag?.mode) {
     const notification = updated.pets.filter((pet) => {
       const task = pet.task;
-      if (!task || previousTasks.get(task.taskId)?.state === task.state) return false;
+      if (!task) return false;
+      const previous = previousTasks.get(task.taskId);
+      if (previous?.state === task.state && sameRound(previous, task)) return false;
       return (task.state === 'grin' && config.behavior.notifyComplete)
         || (task.state === 'wait' && config.behavior.notifyWait);
     }).sort((a, b) => b.task!.updatedAt - a.task!.updatedAt)[0];
@@ -806,7 +812,7 @@ async function warmPopoverFonts() {
   root.inert = true;
   const now = Date.now();
   const view = createPet({
-    id: 'slot-antigravity-0', agentId: 'antigravity', skinId: null,
+    id: 'slot-antigravity-0', agentId: 'antigravity', skinId: null, completionDeadline: null,
     badge: null, overflowCount: 0,
     task: {
       taskId: 'preview', agentId: 'antigravity', source: 'desktop', state: 'work',

@@ -6,6 +6,8 @@ use crate::config::{Config, AGENTS};
 use crate::platform::WindowHint;
 use crate::skins::SkinLibrary;
 
+const COMPLETION_NOTICE_MS: u64 = 8_000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TaskState {
@@ -47,6 +49,7 @@ pub struct Pet {
     pub id: String,
     pub agent_id: String,
     pub task: Option<Task>,
+    pub completion_deadline: Option<u64>,
     pub skin_id: Option<String>,
     pub badge: Option<usize>,
     pub overflow_count: usize,
@@ -55,6 +58,7 @@ pub struct Pet {
 struct Entry {
     task: Task,
     skin_id: Option<String>,
+    completion_deadline: Option<u64>,
 }
 
 #[derive(Default)]
@@ -73,16 +77,20 @@ impl TaskManager {
     }
 
     pub fn apply(&mut self, task: Task, config: &Config, library: &SkinLibrary) -> bool {
+        let now = now_ms();
+        let expired = self.expire(now);
         if task.task_id.is_empty() || !AGENTS.contains(&task.agent_id.as_str()) {
-            return false;
+            return expired;
         }
         if self
             .dismissed
             .get(&task.task_id)
             .is_some_and(|started| *started >= task.started_at)
         {
-            return false;
+            return expired;
         }
+        let deadline =
+            (task.state == TaskState::Grin).then(|| now.saturating_add(COMPLETION_NOTICE_MS));
         if let Some(entry) = self
             .entries
             .iter_mut()
@@ -93,7 +101,13 @@ impl TaskManager {
                 || entry.task.updated_at > task.updated_at
                 || entry.task == task
             {
-                return false;
+                return expired;
+            }
+            if task.started_at != entry.task.started_at
+                || entry.completion_deadline.is_none()
+                || deadline.is_none()
+            {
+                entry.completion_deadline = deadline;
             }
             entry.task = task;
         } else {
@@ -117,7 +131,11 @@ impl TaskManager {
                 })
                 .or(primary)
                 .map(|skin| skin.id.clone());
-            self.entries.push(Entry { task, skin_id });
+            self.entries.push(Entry {
+                task,
+                skin_id,
+                completion_deadline: deadline,
+            });
         }
         true
     }
@@ -157,16 +175,13 @@ impl TaskManager {
         }
     }
 
-    pub fn expire(&mut self, now: u64, auto_retire_sec: u64) -> bool {
-        if auto_retire_sec == 0 {
-            return false;
-        }
+    pub fn expire(&mut self, now: u64) -> bool {
         let len = self.entries.len();
         let dismissed = &mut self.dismissed;
         self.entries.retain(|entry| {
-            let expired = entry.task.state == TaskState::Grin
-                && now.saturating_sub(entry.task.updated_at)
-                    >= auto_retire_sec.saturating_mul(1000);
+            let expired = entry
+                .completion_deadline
+                .is_some_and(|deadline| now >= deadline);
             if expired {
                 dismissed.insert(entry.task.task_id.clone(), entry.task.started_at);
             }
@@ -193,6 +208,7 @@ impl TaskManager {
                     id: primary_id,
                     agent_id: agent_id.to_owned(),
                     task: None,
+                    completion_deadline: None,
                     skin_id: primary.map(|skin| skin.id.clone()),
                     badge: None,
                     overflow_count: 0,
@@ -221,6 +237,7 @@ impl TaskManager {
                     id: format!("slot-{agent_id}-{index}"),
                     agent_id: agent_id.to_owned(),
                     task: Some(entry.task.clone()),
+                    completion_deadline: entry.completion_deadline,
                     skin_id: skin.map(str::to_owned),
                     badge: (counts[&skin] > 1).then_some(index + 1),
                     overflow_count: if index + 1 == cap {
@@ -264,7 +281,7 @@ mod tests {
     }
 
     #[test]
-    fn caps_duplicate_pets_and_keeps_completed_tasks_until_dismissed() {
+    fn caps_duplicate_pets_and_removes_completed_tasks_on_dismissal_or_expiry() {
         let config = Config {
             max_pets: 2,
             ..Config::default()
@@ -274,14 +291,15 @@ mod tests {
         manager.apply(task("first", TaskState::Grin), &config, &library);
         manager.apply(task("second", TaskState::Grin), &config, &library);
         manager.apply(task("third", TaskState::Work), &config, &library);
-        assert!(!manager.expire(25_000, 0));
+        let deadline = manager.entries[1].completion_deadline.unwrap();
+        assert!(!manager.expire(deadline - COMPLETION_NOTICE_MS));
         let pets = manager.visible_pets(&config, &library);
         assert_eq!(pets[1].badge, Some(1));
         assert_eq!(pets[2].badge, Some(2));
         assert_eq!(pets[2].overflow_count, 1);
         assert!(manager.dismiss("first"));
         assert!(!manager.dismiss("third"));
-        assert!(manager.expire(6_000, 1));
+        assert!(manager.expire(deadline));
         assert_eq!(manager.tasks().count(), 1);
         let last = &manager.visible_pets(&config, &library)[1];
         assert_eq!(last.id, "slot-codex-0");
@@ -291,6 +309,29 @@ mod tests {
             manager.visible_pets(&config, &library)[1].id,
             "slot-codex-0"
         );
+    }
+
+    #[test]
+    fn completion_uses_original_deadline_and_next_task_reuses_primary_slot() {
+        let config = Config::default();
+        let library = SkinLibrary::default();
+        let mut manager = TaskManager::default();
+        let mut completed = task("completed", TaskState::Grin);
+        assert!(manager.apply(completed.clone(), &config, &library));
+        let deadline = manager.entries[0].completion_deadline.unwrap();
+        completed.updated_at += 1;
+        completed.context_pct = Some(30);
+        assert!(manager.apply(completed.clone(), &config, &library));
+        assert_eq!(manager.entries[0].completion_deadline, Some(deadline));
+        assert!(!manager.expire(deadline - 1));
+        assert!(manager.expire(deadline));
+        assert!(!manager.apply(completed, &config, &library));
+        assert!(manager.apply(task("next", TaskState::Work), &config, &library));
+        let pets = manager.visible_pets(&config, &library);
+        let codex: Vec<_> = pets.iter().filter(|pet| pet.agent_id == "codex").collect();
+        assert_eq!(codex.len(), 1);
+        assert_eq!(codex[0].id, "slot-codex-0");
+        assert_eq!(codex[0].task.as_ref().unwrap().task_id, "next");
     }
 
     #[test]

@@ -130,8 +130,6 @@ function renderAgentCards(view: AppSnapshot) {
       </article>`;
     }).join('')}
     <article class="panel-card">
-      ${settingRow('完成态分身退场时机', segments('autoRetireSec', [[0, '手动收起'], [180, '3 分钟自动退场']], config.autoRetireSec ?? 0),
-        '完成卡显示 8 秒。点击卡片或关闭按钮可收起卡片并让分身退场。')}
       ${settingRow('单 Agent 最大同屏桌宠数', slider('单 Agent 最大同屏桌宠数', 'maxPets', config.maxPets, 1, 8, ' 只'),
         '超出数量显示 +N 角标')}
     </article>`;
@@ -282,7 +280,7 @@ function render(force = false) {
   const { config, tasks, skins } = snapshot;
   document.documentElement.dataset.theme = config.dock.theme;
   const sectionState = {
-    agents: [config.agents, config.agentOrder, config.autoRetireSec, config.maxPets, tasks, skins],
+    agents: [config.agents, config.agentOrder, config.maxPets, tasks, skins],
     dock: [config.dock, snapshot.autostart],
     behavior: [config.behavior, quoteAgent, config.agents[quoteAgent].quotes],
     adapters: [cliAgent, config.agents[cliAgent], config.mockEnabled, snapshot.adapters,

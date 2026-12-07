@@ -25,6 +25,8 @@ pub struct WindowHint {
     #[serde(skip)]
     pub agent_id: Option<String>,
     #[serde(skip)]
+    pub desktop_conversation_id: Option<String>,
+    #[serde(skip)]
     pub cli: bool,
     #[serde(skip)]
     pub detect_cli: bool,

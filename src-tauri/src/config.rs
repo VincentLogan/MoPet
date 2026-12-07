@@ -15,7 +15,6 @@ pub struct Config {
     pub dock: DockConfig,
     pub behavior: BehaviorConfig,
     pub max_pets: usize,
-    pub auto_retire_sec: u64,
     pub mock_enabled: bool,
 }
 
@@ -83,7 +82,6 @@ impl Default for Config {
             dock: DockConfig::default(),
             behavior: BehaviorConfig::default(),
             max_pets: 4,
-            auto_retire_sec: 0,
             mock_enabled: false,
         }
     }
@@ -171,7 +169,6 @@ impl Config {
                 .or_insert_with(|| default_agent(id));
         }
         self.max_pets = self.max_pets.clamp(1, 8);
-        self.auto_retire_sec = self.auto_retire_sec.min(3600);
         self.behavior.auto_hide_sec = self.behavior.auto_hide_sec.min(3600);
         self.dock.position = if self.dock.position.is_finite() {
             self.dock.position.clamp(0.0, 1.0)

@@ -250,9 +250,46 @@ pub fn launch(hint: &WindowHint, client: Option<&Client>) -> FocusResult {
     }
 }
 
+fn codex_thread_uri(id: &str) -> Option<String> {
+    let valid = id.len() == 36
+        && id.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        });
+    valid.then(|| format!("codex://threads/{id}"))
+}
+
+pub fn open_codex_thread(id: &str) -> Option<FocusResult> {
+    let uri = codex_thread_uri(id)?;
+    Command::new("gio")
+        .args(["open", &uri])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()?
+        .success()
+        .then(|| FocusResult {
+            focused: false,
+            launched: true,
+            message: "已请求打开 Codex 对话。".into(),
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_links_accept_only_local_thread_ids() {
+        let id = "01234567-89ab-cdef-0123-456789abcdef";
+        assert_eq!(codex_thread_uri(id), Some(format!("codex://threads/{id}")));
+        assert_eq!(codex_thread_uri("new"), None);
+        assert_eq!(codex_thread_uri("01234567-89ab-cdef-0123-456789abcdef?x"), None);
+    }
 
     #[test]
     fn recognizes_claude_and_dsh_desktop_launchers_without_using_the_bare_cli() {

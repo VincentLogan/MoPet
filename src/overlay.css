@@ -347,9 +347,10 @@ body {
   transform-origin: left;
   background: linear-gradient(90deg, var(--agent-color), var(--agent-color-2));
   opacity: 0.45;
+  pointer-events: none;
 }
 
-/* Click State 2: Compact Easter Egg Bubble (Does NOT trigger jump) */
+/* Click State 2: Compact Easter Egg Bubble */
 .easter-bubble {
   position: relative;
   width: min(196px, calc(100vw - 12px));
@@ -359,7 +360,6 @@ body {
   background: var(--mp-surface-glass);
   border: 1px solid var(--agent-border, var(--mp-border-strong));
   box-shadow: var(--mp-highlight-top);
-  cursor: default;
 }
 .easter-head {
   display: flex;

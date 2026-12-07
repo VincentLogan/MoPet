@@ -114,6 +114,10 @@ const BROWSERS: &[&str] = &[
     "zen",
     "crx",
 ];
+const TERMINALS: &[&str] = &[
+    "terminal", "kitty", "alacritty", "konsole", "xterm", "wezterm", "tilix", "ptyxis",
+    "ghostty", "terminator", "eterm", "rxvt", "yakuake", "guake",
+];
 
 fn match_desktop<'a>(
     windows: &'a [Window],
@@ -237,9 +241,6 @@ fn match_window<'a>(
     });
     let has_host = scoped.is_some();
     if !has_host {
-        if title.is_none() && preferred.is_none() {
-            return Err(MatchError::Missing);
-        }
         scoped = Some(eligible().collect());
     }
     let mut matches = scoped.unwrap_or_default();
@@ -256,10 +257,25 @@ fn match_window<'a>(
         .collect();
     if !preferred_matches.is_empty() {
         matches = preferred_matches;
-    } else if let Some(title) = &title {
-        matches.retain(|window| window.title.to_lowercase().contains(title));
-    } else if !has_host {
-        return Err(MatchError::Missing);
+    } else {
+        let title_matches: Vec<_> = matches
+            .iter()
+            .copied()
+            .filter(|window| {
+                title.as_ref().is_some_and(|title| window.title.to_lowercase().contains(title))
+            })
+            .collect();
+        if !title_matches.is_empty() {
+            matches = title_matches;
+        } else if !has_host {
+            let Some(project) = &project else {
+                return Err(MatchError::Missing);
+            };
+            matches.retain(|window| {
+                identity_matches(&window.class, TERMINALS)
+                    && window.title.to_lowercase().contains(project)
+            });
+        }
     }
     if matches.len() > 1 {
         if let Some(project) = &project {
@@ -402,6 +418,13 @@ fn activate_with_xdotool(id: &str) -> bool {
 
 impl PlatformOps for LinuxX11 {
     fn focus_window(&self, hint: &WindowHint) -> FocusResult {
+        if let Some(result) = hint
+            .desktop_conversation_id
+            .as_deref()
+            .and_then(linux_launch::open_codex_thread)
+        {
+            return result;
+        }
         let mut windows = match command("wmctrl", &["-lp"]) {
             Ok(output) => String::from_utf8_lossy(&output.stdout)
                 .lines()
@@ -412,8 +435,8 @@ impl PlatformOps for LinuxX11 {
         let client = linux_launch::client(hint.agent_id.as_deref());
         let ancestry = hint.pid.map(process::ancestors).unwrap_or_default();
         let mux = hint.pid.and_then(process::mux);
-        let matched = if let Some(client) = client.as_ref().filter(|_| !hint.cli && mux.is_none()) {
-            let mut identities = HashMap::new();
+        let desktop = client.as_ref().filter(|_| !hint.cli && mux.is_none());
+        if desktop.is_some() || !windows.iter().any(|window| ancestry.contains(&window.pid)) {
             for window in &mut windows {
                 window.class = command("xprop", &["-id", &window.id, "WM_CLASS"])
                     .ok()
@@ -421,6 +444,11 @@ impl PlatformOps for LinuxX11 {
                         parse_class(&String::from_utf8_lossy(&output.stdout)).map(str::to_owned)
                     })
                     .unwrap_or_default();
+            }
+        }
+        let matched = if let Some(client) = desktop {
+            let mut identities = HashMap::new();
+            for window in &windows {
                 identities
                     .entry(window.pid)
                     .or_insert_with(|| ProcessIdentity::read(window.pid));
@@ -437,7 +465,20 @@ impl PlatformOps for LinuxX11 {
                 })
                 .ok_or(MatchError::Missing)
         } else {
-            let matched = match_window(&windows, hint, &ancestry);
+            let terminal_id = if hint.cli && mux.is_none() {
+                hint.pid.and_then(process::terminal_window_id)
+            } else {
+                None
+            };
+            let matched = terminal_id
+                .and_then(|id| {
+                    windows.iter().find(|window| {
+                        xid(&window.id) == Some(id)
+                            && (ancestry.contains(&window.pid)
+                                || identity_matches(&window.class, TERMINALS))
+                    })
+                })
+                .map_or_else(|| match_window(&windows, hint, &ancestry), Ok);
             if let Some(Mux::Tmux { socket, pane }) = &mux {
                 let chains = tmux_clients(socket, pane)
                     .into_iter()
@@ -731,5 +772,23 @@ mod tests {
         )
         .is_err());
         assert!(match_window(&windows, &WindowHint::default(), &[]).is_err());
+    }
+
+    #[test]
+    fn keeps_verified_terminal_with_generic_title_and_only_uses_terminal_classes_for_project_fallback() {
+        let mut windows: Vec<_> = [
+            "0x1001 0 1234 host vincent@lab: ~/work",
+            "0x1002 0 9876 host MoPet Project — Firefox",
+        ].into_iter().filter_map(parse_window).collect();
+        let hint = WindowHint {
+            title: Some("Codex".into()),
+            workspace_path: Some("/tmp/MoPet Project".into()),
+            ..Default::default()
+        };
+        assert_eq!(match_window(&windows, &hint, &[4321, 1234]).unwrap().id, "0x1001");
+        assert!(match_window(&windows, &hint, &[]).is_err());
+        windows[0].title = "Terminal — MoPet Project".into();
+        windows[0].class = "gnome-terminal.Gnome-terminal".into();
+        assert_eq!(match_window(&windows, &hint, &[]).unwrap().id, "0x1001");
     }
 }

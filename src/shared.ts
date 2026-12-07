@@ -49,7 +49,6 @@ export interface Config {
   dock: DockConfig;
   behavior: BehaviorConfig;
   maxPets: number;
-  autoRetireSec: number | null;
   mockEnabled: boolean;
 }
 
@@ -83,6 +82,7 @@ export interface Pet {
   id: string;
   agentId: AgentId;
   task: Task | null;
+  completionDeadline: number | null;
   skinId: string | null;
   badge: number | null;
   overflowCount: number;

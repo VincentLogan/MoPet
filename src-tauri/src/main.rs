@@ -319,6 +319,9 @@ async fn focus_task(app: AppHandle, task_id: String) -> Result<FocusResult, Stri
         let mut hint = task.window_hint.clone().unwrap_or_default();
         hint.agent_id = Some(task.agent_id.clone());
         hint.cli = task.source == "cli";
+        if task.source == "desktop" && task.agent_id == "codex" {
+            hint.desktop_conversation_id = task.task_id.strip_prefix("codex:").map(str::to_owned);
+        }
         hint.project_name = Some(task.project_name.clone());
         if !hint.cli && hint.title.is_none() {
             hint.title = Some(task.title.clone());
@@ -656,8 +659,7 @@ fn start_maintenance(app: AppHandle) {
         let Ok(mut runtime) = state.runtime.lock() else {
             break;
         };
-        let timeout = runtime.config.auto_retire_sec;
-        let expired = runtime.tasks.expire(state::now_ms(), timeout);
+        let expired = runtime.tasks.expire(state::now_ms());
         if expired || runtime.suppress_pets != suppress {
             runtime.suppress_pets = suppress;
             let _ = runtime.publish(&app, state.platform.autostart_enabled());

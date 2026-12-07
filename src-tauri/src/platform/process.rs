@@ -46,13 +46,29 @@ pub fn mux(pid: u32) -> Option<Mux> {
     mux_from_environ(&bytes)
 }
 
+pub fn terminal_window_id(pid: u32) -> Option<u64> {
+    let bytes = fs::read(format!("/proc/{pid}/environ")).ok()?;
+    parse_terminal_window_id(environment_value(&bytes, b"WINDOWID=")?)
+}
+
+fn parse_terminal_window_id(value: &str) -> Option<u64> {
+    let number = if let Some(hex) = value.strip_prefix("0x") {
+        u32::from_str_radix(hex, 16).ok()?
+    } else {
+        value.parse::<u32>().ok()?
+    };
+    (number != 0).then_some(u64::from(number))
+}
+
+fn environment_value<'a>(bytes: &'a [u8], key: &[u8]) -> Option<&'a str> {
+    bytes
+        .split(|&byte| byte == 0)
+        .find_map(|entry| std::str::from_utf8(entry.strip_prefix(key)?).ok())
+}
+
 fn mux_from_environ(bytes: &[u8]) -> Option<Mux> {
     // Retain only terminal routing fields; never copy environment contents into a snapshot.
-    let value = |key: &[u8]| {
-        bytes
-            .split(|&byte| byte == 0)
-            .find_map(|entry| std::str::from_utf8(entry.strip_prefix(key)?).ok())
-    };
+    let value = |key: &[u8]| environment_value(bytes, key);
     if let Some((tmux, pane)) = value(b"TMUX=").zip(value(b"TMUX_PANE=")) {
         let socket = tmux.split(',').next()?;
         if socket.starts_with('/')
@@ -148,6 +164,8 @@ fn cli_agent(comm: &str, bytes: &[u8]) -> Option<CliAgent> {
             .strip_suffix(".js")
             .unwrap_or_else(|| basename(script))
         {
+            "agy" | "antigravity-cli" => CliAgent::Antigravity,
+            "codex" => CliAgent::Codex,
             "claude" | "claude-code" => CliAgent::Claude,
             "dsh" | "deepseek-harness" | "deepseek" => CliAgent::DeepSeek,
             _ if script.contains("/@anthropic-ai/claude-code/") => CliAgent::Claude,
@@ -230,7 +248,7 @@ pub fn bind_cli(tasks: &mut [(PathBuf, Task)]) {
     if agents.is_empty() {
         return;
     }
-    let candidates: Vec<_> = fs::read_dir("/proc")
+    let mut candidates: Vec<_> = fs::read_dir("/proc")
         .into_iter()
         .flatten()
         .flatten()
@@ -239,6 +257,21 @@ pub fn bind_cli(tasks: &mut [(PathBuf, Task)]) {
     if candidates.is_empty() {
         return;
     }
+    // A launcher such as npm's Codex script and its native child are one CLI session.
+    // Keep any parent that holds its own transcript, but avoid counting wrappers twice.
+    let parents: HashSet<_> = candidates
+        .iter()
+        .flat_map(|candidate| {
+            let agent = candidate.agent;
+            ancestors(candidate.pid)
+                .into_iter()
+                .skip(1)
+                .map(move |pid| (agent, pid))
+        })
+        .collect();
+    candidates.retain(|candidate| {
+        !candidate.files.is_empty() || !parents.contains(&(candidate.agent, candidate.pid))
+    });
 
     for (index, pid) in bindings(tasks, &candidates) {
         set_pid(&mut tasks[index].1, pid);
@@ -389,6 +422,10 @@ mod tests {
             cli_agent("codex", b"/usr/bin/codex-x86_64\0exec\0"),
             Some(CliAgent::Codex)
         );
+        assert_eq!(
+            cli_agent("node", b"node\0/opt/codex/bin/codex.js\0"),
+            Some(CliAgent::Codex)
+        );
         for (comm, argv) in [
             ("claude-desktop", b"/opt/Claude/claude-desktop\0".as_slice()),
             (
@@ -401,6 +438,14 @@ mod tests {
         ] {
             assert_eq!(cli_agent(comm, argv), None, "{comm}");
         }
+    }
+
+    #[test]
+    fn accepts_only_nonzero_x11_window_ids() {
+        assert_eq!(parse_terminal_window_id("12345"), Some(12345));
+        assert_eq!(parse_terminal_window_id("0x3039"), Some(12345));
+        assert_eq!(parse_terminal_window_id("0"), None);
+        assert_eq!(parse_terminal_window_id("0x00200001;false"), None);
     }
 
     #[test]
