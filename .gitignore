@@ -1,5 +1,7 @@
-# 企划书第三节所列的本地参考皮肤
-/assets/Gemini/rainbow/
+# 本地立绘、参考素材和图标草稿
+/assets/
+/design/mopet-logo.png
+/design/mopet-logo-white.png
 /src-tauri/resources/skins/*
 !/src-tauri/resources/skins/.gitkeep
 /node_modules/

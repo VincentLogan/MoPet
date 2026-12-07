@@ -32,6 +32,7 @@
   "bundle": {
     "active": true,
     "category": "Utility",
+    "licenseFile": "../LICENSE",
     "shortDescription": "AI 编码 Agent 桌面伴侣",
     "longDescription": "MoPet 是一款轻量级 Linux X11 桌面伴侣，支持 Antigravity、Codex、Claude Code 与 DeepSeek Harness 的只读任务状态感知、窗口聚焦与自定义皮肤。",
     "icon": [
@@ -42,7 +43,9 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "resources/skins": "skins"
+      "resources/skins": "skins",
+      "../LICENSE": "LICENSE",
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
     },
     "linux": {
       "deb": {
