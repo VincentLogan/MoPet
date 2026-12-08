@@ -16,20 +16,20 @@ MoPet 是一款支持 Linux X11 和 Windows 的桌宠。它把 AI 编程助手�
 
 Linux 安装包适用于 **Ubuntu 24.04 的 64 位 Intel / AMD 机器**，桌宠停靠和窗口跳转在 **X11** 会话下验证。用 `echo "$XDG_SESSION_TYPE"` 确认当前会话类型。Ubuntu 登录界面可从齿轮菜单选择「Ubuntu on Xorg」。
 
-1. 下载 [MoPet v0.4.0 Linux 安装包](https://github.com/VincentLogan/MoPet/releases/download/v0.4.0/MoPet_0.4.0_amd64.deb)。
+1. 下载 [MoPet v0.4.1 Linux 安装包](https://github.com/VincentLogan/MoPet/releases/download/v0.4.1/MoPet_0.4.1_amd64.deb)。
 2. 在下载目录打开终端，运行以下命令。
 
    ```bash
-   sudo apt install ./MoPet_0.4.0_amd64.deb
+   sudo apt install ./MoPet_0.4.1_amd64.deb
    ```
 
 3. 从系统应用菜单打开 **MoPet**，也可以在终端运行 `mopet`。
 
-升级前请先从托盘菜单退出 MoPet。覆盖同版本可运行 `sudo apt install --reinstall ./MoPet_0.4.0_amd64.deb`。卸载可运行 `sudo apt remove mo-pet`。设置和自行导入的皮肤默认存放于 `~/.config/mopet/`。
+升级前请先从托盘菜单退出 MoPet。覆盖同版本可运行 `sudo apt install --reinstall ./MoPet_0.4.1_amd64.deb`。卸载可运行 `sudo apt remove mo-pet`。设置和自行导入的皮肤默认存放于 `~/.config/mopet/`。
 
 ### Windows
 
-下载并双击 [MoPet v0.4.0 Windows x64 安装器](https://github.com/VincentLogan/MoPet/releases/download/v0.4.0/MoPet_0.4.0_x64-setup.exe)，安装完成后从开始菜单运行 MoPet。安装器为 Windows 10/11 首个未签名测试版，按当前用户安装。设置和导入的皮肤默认存放于 `%APPDATA%\mopet\`。
+下载并双击 [MoPet v0.4.1 Windows x64 安装器](https://github.com/VincentLogan/MoPet/releases/download/v0.4.1/MoPet_0.4.1_x64-setup.exe)，安装完成后从开始菜单运行 MoPet。安装器为 Windows 10/11 未签名测试版，按当前用户安装。设置和导入的皮肤默认存放于 `%APPDATA%\mopet\`。
 
 ## 开始使用
 
