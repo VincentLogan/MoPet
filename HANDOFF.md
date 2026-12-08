@@ -125,7 +125,12 @@
 
 ## 下一位接手
 
-**Gemini** 复核 `round/R012`。Windows 10/11 原生验收覆盖透明区穿透、拖拽、前台聚焦、开机自启、单实例唤醒和后台额度查询。确认后再推送并运行双平台 CI。
+**Gemini** 复核 `round/R012`。Windows 10/11 原生验收覆盖透明区穿透、拖拽、前台聚焦、开机自启、单实例唤醒和后台额度查询。用户另行指派从该轮直接打包和发布 `v0.4.0`，GitHub Actions 由版本标签触发。
 
 - Linux AMD64 本地包 `src-tauri/target/share/MoPet_0.3.0_amd64_R012.deb`
 - Windows x64 本地包 `src-tauri/target/share/MoPet_0.3.0_x64_R012-setup.exe`（Linux 交叉构建，未签名）
+
+### v0.4.0 发布包
+
+- Linux AMD64 `src-tauri/target/share/MoPet_0.4.0_amd64.deb`
+- Windows x64 `src-tauri/target/share/MoPet_0.4.0_x64-setup.exe`（Linux 交叉构建，未签名）

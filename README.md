@@ -2,7 +2,7 @@
 
 <img src="src-tauri/icons/128x128.png" width="96" height="96" alt="MoPet 图标">
 
-MoPet 是一款 Linux 桌宠。它把 AI 编程助手的思考、待确认和任务完成状态显示在屏幕边缘。做自己的事时可以随时看一眼，要接手时可以从桌宠卡片切回对应的应用或终端。
+MoPet 是一款支持 Linux X11 和 Windows 的桌宠。它把 AI 编程助手的思考、待确认和任务完成状态显示在屏幕边缘。做自己的事时可以随时看一眼，要接手时可以从桌宠卡片切回对应的应用或终端。
 
 - 支持 Antigravity 桌面端和 CLI、Codex 桌面端和 CLI、Claude Code、DeepSeek Harness。
 - 支持四边停靠、开机自启和自定义皮肤。单宠拖拽换位可关闭，新分身按加入顺序出现在队尾。
@@ -12,18 +12,24 @@ MoPet 是一款 Linux 桌宠。它把 AI 编程助手的思考、待确认和任
 
 ## 安装
 
-当前安装包适用于 **Ubuntu 24.04 的 64 位 Intel / AMD 机器**，桌宠停靠和窗口跳转在 **X11** 会话下验证。用 `echo "$XDG_SESSION_TYPE"` 确认当前会话类型。Ubuntu 登录界面可从齿轮菜单选择「Ubuntu on Xorg」。
+### Linux
 
-1. 下载内置四套默认立绘的 [MoPet v0.3.0 安装包](https://github.com/VincentLogan/MoPet/releases/download/v0.3.0/MoPet_0.3.0_amd64.deb)。
+Linux 安装包适用于 **Ubuntu 24.04 的 64 位 Intel / AMD 机器**，桌宠停靠和窗口跳转在 **X11** 会话下验证。用 `echo "$XDG_SESSION_TYPE"` 确认当前会话类型。Ubuntu 登录界面可从齿轮菜单选择「Ubuntu on Xorg」。
+
+1. 下载 [MoPet v0.4.0 Linux 安装包](https://github.com/VincentLogan/MoPet/releases/download/v0.4.0/MoPet_0.4.0_amd64.deb)。
 2. 在下载目录打开终端，运行以下命令。
 
    ```bash
-   sudo apt install ./MoPet_0.3.0_amd64.deb
+   sudo apt install ./MoPet_0.4.0_amd64.deb
    ```
 
 3. 从系统应用菜单打开 **MoPet**，也可以在终端运行 `mopet`。
 
-升级前请先从托盘菜单退出 MoPet。覆盖同版本可运行 `sudo apt install --reinstall ./MoPet_0.3.0_amd64.deb`。卸载可运行 `sudo apt remove mo-pet`。设置和自行导入的皮肤默认存放于 `~/.config/mopet/`。
+升级前请先从托盘菜单退出 MoPet。覆盖同版本可运行 `sudo apt install --reinstall ./MoPet_0.4.0_amd64.deb`。卸载可运行 `sudo apt remove mo-pet`。设置和自行导入的皮肤默认存放于 `~/.config/mopet/`。
+
+### Windows
+
+下载并双击 [MoPet v0.4.0 Windows x64 安装器](https://github.com/VincentLogan/MoPet/releases/download/v0.4.0/MoPet_0.4.0_x64-setup.exe)，安装完成后从开始菜单运行 MoPet。安装器为 Windows 10/11 首个未签名测试版，按当前用户安装。设置和导入的皮肤默认存放于 `%APPDATA%\mopet\`。
 
 ## 开始使用
 
@@ -50,7 +56,7 @@ MoPet 从本机日志读取任务状态。所支持的客户端由用户自行�
 
 ## 从源码运行
 
-需要 Git、Node.js 22.12 或更新版本、Rust stable 和 [Tauri 的 Linux 系统依赖](https://v2.tauri.app/start/prerequisites/#linux)。在 Ubuntu 上还推荐安装 `wmctrl`、`x11-utils` 和 `xdotool`，供 X11 窗口定位使用。
+需要 Git、Node.js 22.12 或更新版本、Rust stable 和对应平台的 Tauri 系统依赖。在 Ubuntu 上还推荐安装 `wmctrl`、`x11-utils` 和 `xdotool`，供 X11 窗口定位使用。[Tauri 环境要求](https://v2.tauri.app/start/prerequisites/)
 
 ```bash
 git clone https://github.com/VincentLogan/MoPet.git
@@ -59,7 +65,7 @@ npm ci
 npm run tauri dev
 ```
 
-本地 `assets/` 备齐四套 `default` 皮肤后，运行 `npm run package:deb` 构建发布包，产物位于 `src-tauri/target/release/bundle/deb/`。干净源码可直接运行开发版。要构建使用内置颜文字的安装包，先运行 `npm run stage:skins -- --clean`，再运行 `npm run tauri -- build --bundles deb`。
+Linux 使用 `npm run package:deb`，Windows 使用 `npm run package:win`。产物分别位于 `src-tauri/target/release/bundle/deb/` 和 `src-tauri/target/release/bundle/nsis/`。工作区的 `assets/` 备齐四套 `default` 皮肤时会随安装包附带立绘。干净源码可直接运行开发版或构建使用内置颜文字的 Windows 安装包。
 
 ## 致谢与许可
 
