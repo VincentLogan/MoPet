@@ -47,19 +47,33 @@ pub fn adapter(home: &Path, now: u64) -> LogAdapter<Antigravity> {
             true,
         );
     }
-    let language_log = std::env::var_os("MOPET_ANTIGRAVITY_LOG")
+    let language_logs = std::env::var_os("MOPET_ANTIGRAVITY_LOG")
         .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            (desktop.is_none() && cfg!(target_os = "linux")).then(|| {
-                let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(|path| vec![PathBuf::from(path)])
+        .unwrap_or_else(|| {
+            if desktop.is_some() {
+                return Vec::new();
+            }
+            if cfg!(target_os = "windows") {
+                return ["APPDATA", "LOCALAPPDATA"]
+                    .into_iter()
+                    .filter_map(std::env::var_os)
                     .filter(|path| !path.is_empty())
-                    .map_or_else(|| home.join(".config"), PathBuf::from);
-                config.join("Antigravity/logs/language_server.log")
-            })
+                    .map(|path| PathBuf::from(path).join("Antigravity/logs/language_server.log"))
+                    .collect();
+            }
+            cfg!(target_os = "linux")
+                .then(|| {
+                    let config = std::env::var_os("XDG_CONFIG_HOME")
+                        .filter(|path| Path::new(path).is_absolute())
+                        .map_or_else(|| home.join(".config"), PathBuf::from);
+                    config.join("Antigravity/logs/language_server.log")
+                })
+                .into_iter()
+                .collect()
         });
-    if let Some(path) = language_log {
-        let mut cancellations = cancellation::CancellationLog::new(path);
+    if !language_logs.is_empty() {
+        let mut cancellations = cancellation::CancellationLog::new(language_logs);
         adapter =
             adapter.with_task_filter(move |tasks, now| cancellations.remove_cancelled(tasks, now));
     }
@@ -186,6 +200,11 @@ impl LogSession for Antigravity {
             return;
         }
         if kind == "SYSTEM_MESSAGE" {
+            if row["content"].as_str().is_some_and(|content| {
+                content.contains("All your subagents and background tasks have been stopped")
+            }) {
+                self.subagents.clear();
+            }
             for sender in subagent_senders(row) {
                 self.subagents.remove(sender);
             }
@@ -444,6 +463,16 @@ mod tests {
         session.record(&answer("Final answer"), path, 8000);
         assert_eq!(session.task().unwrap().state, TaskState::Grin);
         assert_eq!(session.task().unwrap().started_at, 1000);
+
+        session.record(
+            &json!({"type":"USER_INPUT","source":"USER_EXPLICIT","content":"New task"}),
+            path,
+            9000,
+        );
+        session.subagents.insert(child.into());
+        session.record(&json!({"type":"SYSTEM_MESSAGE","content":"All your subagents and background tasks have been stopped."}), path, 10000);
+        assert!(!session.awaiting_background_work());
+        assert_eq!(session.task().unwrap().state, TaskState::Work);
     }
 
     #[test]

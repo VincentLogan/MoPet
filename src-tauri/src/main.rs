@@ -34,6 +34,11 @@ use platform::{FocusResult, PlatformOps, WindowHint};
 use skins::{Skin, SkinLibrary};
 use state::{Pet, Task, TaskManager};
 
+#[cfg(target_os = "linux")]
+use platform::linux_instance as instance;
+#[cfg(target_os = "windows")]
+use platform::windows_instance as instance;
+
 const SNAPSHOT_EVENT: &str = "mopet:snapshot";
 
 struct AppState {
@@ -41,8 +46,10 @@ struct AppState {
     bundled_skins: Option<PathBuf>,
     dev_assets: Option<PathBuf>,
     platform: Box<dyn PlatformOps>,
-    #[cfg(target_os = "linux")]
-    instance_cleanup: Mutex<Option<platform::linux_instance::InstanceCleanup>>,
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    instance_cleanup: Mutex<Option<instance::InstanceCleanup>>,
+    #[cfg(target_os = "windows")]
+    overlay_input: std::sync::Arc<platform::windows_overlay::OverlayInput>,
     runtime: Mutex<Runtime>,
     quota_poller: quota::Poller,
 }
@@ -318,7 +325,16 @@ fn set_input_regions(
     }
     #[cfg(target_os = "linux")]
     return apply_input_regions(&window, &regions, viewport_width, viewport_height);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        window.state::<AppState>().overlay_input.set_regions(
+            regions,
+            viewport_width,
+            viewport_height,
+        );
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     return window
         .set_ignore_cursor_events(regions.is_empty())
         .map_err(string_error);
@@ -530,6 +546,12 @@ fn configure_overlay(overlay: &WebviewWindow) -> Result<(), Box<dyn std::error::
         gtk_window.realize();
         apply_input_regions(overlay, &[], 1, 1)?;
     }
+    #[cfg(target_os = "windows")]
+    platform::windows_overlay::configure(
+        overlay,
+        overlay.state::<AppState>().overlay_input.clone(),
+    )?;
+    #[cfg(not(target_os = "windows"))]
     overlay.show()?;
     Ok(())
 }
@@ -582,13 +604,21 @@ fn user_home() -> PathBuf {
 fn start_quota_poller(app: AppHandle) {
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
-        state.quota_poller.run(&user_home(), |generation, id, result| {
-            let Ok(mut runtime) = state.runtime.lock() else { return; };
-            if state.quota_poller.current(generation) && runtime.quotas.get(id) != Some(&result) {
-                runtime.quotas.insert(id.into(), result);
-                let _ = runtime.publish(&app, state.platform.autostart_enabled());
-            }
-        });
+        state
+            .quota_poller
+            .run(&user_home(), |generation, id, result| {
+                let Ok(mut runtime) = state.runtime.lock() else {
+                    return;
+                };
+                if !state.quota_poller.current(generation) {
+                    return;
+                }
+                let result = quota::merge_result(runtime.quotas.get(id), result, state::now_ms());
+                if runtime.quotas.get(id) != Some(&result) {
+                    runtime.quotas.insert(id.into(), result);
+                    let _ = runtime.publish(&app, state.platform.autostart_enabled());
+                }
+            });
     });
 }
 
@@ -643,7 +673,9 @@ fn start_log_adapter<S: LogSession + Send + 'static>(
         let events = adapter.poll(state::now_ms(), |tasks| {
             #[cfg(target_os = "linux")]
             platform::process::bind_cli(tasks);
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "windows")]
+            platform::bind_cli(tasks);
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             let _ = tasks;
         });
         let status = SourceStatus {
@@ -679,6 +711,8 @@ fn start_maintenance(app: AppHandle) {
         let hide_fullscreen = runtime.config.dock.hide_fullscreen;
         drop(runtime);
         let suppress = hide_fullscreen && state.platform.fullscreen_active();
+        #[cfg(target_os = "windows")]
+        state.overlay_input.suppress(suppress);
         let Ok(mut runtime) = state.runtime.lock() else {
             break;
         };
@@ -691,12 +725,12 @@ fn start_maintenance(app: AppHandle) {
 }
 
 fn main() {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let instance_guard = {
         let data_dir = config::data_dir().expect("无法定位 MoPet 配置目录");
-        match platform::linux_instance::acquire_or_signal(&data_dir) {
-            Ok(platform::linux_instance::InstanceLock::Primary(guard)) => Some(guard),
-            Ok(platform::linux_instance::InstanceLock::Secondary) => return,
+        match instance::acquire_or_signal(&data_dir) {
+            Ok(instance::InstanceLock::Primary(guard)) => Some(guard),
+            Ok(instance::InstanceLock::Secondary) => return,
             Err(error) => {
                 eprintln!("MoPet 单实例保护初始化失败：{error}");
                 None
@@ -755,7 +789,7 @@ fn main() {
                 dev_assets.as_deref(),
             );
             allow_skin_files(app.handle(), &skins)?;
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             let instance_cleanup = instance_guard.map(|guard| {
                 let wake_handle = app.handle().clone();
                 guard.spawn_wake_listener(move || {
@@ -771,8 +805,10 @@ fn main() {
                 dev_assets,
                 platform: platform::current(),
                 quota_poller,
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 instance_cleanup: Mutex::new(instance_cleanup),
+                #[cfg(target_os = "windows")]
+                overlay_input: Default::default(),
                 runtime: Mutex::new(Runtime {
                     config,
                     skins,
@@ -804,7 +840,7 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("MoPet 无法启动")
         .run(|app_handle, event| {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app_handle.try_state::<AppState>() {
                     if let Ok(mut cleanup) = state.instance_cleanup.lock() {
@@ -812,7 +848,7 @@ fn main() {
                     }
                 }
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             let _ = (app_handle, event);
         });
 }

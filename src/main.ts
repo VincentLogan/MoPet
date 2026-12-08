@@ -576,7 +576,7 @@ function metricRow(label: string, percentage: number, remaining = false) {
   return bar;
 }
 
-function infoCard(view: PetView, showTimer: boolean, quotas: [string, QuotaWindow][] = []) {
+function infoCard(view: PetView, showTimer: boolean, quotas: [string, QuotaWindow][] = [], quotaNote?: string) {
   const { pet } = view;
   const task = pet.task;
   const state = task?.state ?? 'idle';
@@ -610,11 +610,11 @@ function infoCard(view: PetView, showTimer: boolean, quotas: [string, QuotaWindo
     card.append(meta);
   }
   card.append(jumpButton(view, state === 'grin' ? '查看任务并关闭完成提示' : `打开 ${task?.title ?? AGENTS[pet.agentId].name}`));
-  updateCardMetrics(card, task?.contextPct ?? null, quotas);
+  updateCardMetrics(card, task?.contextPct ?? null, quotas, quotaNote);
   return card;
 }
 
-function updateCardMetrics(card: HTMLElement, context: number | null, quotas: [string, QuotaWindow][]) {
+function updateCardMetrics(card: HTMLElement, context: number | null, quotas: [string, QuotaWindow][], quotaNote?: string) {
   card.querySelector('.metrics-strips')?.remove();
   if (quotas.length || context !== null) {
     const metrics = element('div', 'metrics-strips');
@@ -622,8 +622,11 @@ function updateCardMetrics(card: HTMLElement, context: number | null, quotas: [s
     if (context !== null) metrics.append(metricRow('上下文', context));
     card.insertBefore(metrics, card.querySelector('.card-action'));
   }
-  if (quotas.length) card.title = quotas.map(([label, quota]) => describeQuota(label, quota)).join(' · ');
-  else card.removeAttribute('title');
+  if (quotas.length) {
+    const descriptions = quotas.map(([label, quota]) => describeQuota(label, quota));
+    if (quotaNote) descriptions.push(quotaNote);
+    card.title = descriptions.join(' · ');
+  } else card.removeAttribute('title');
 }
 
 function jumpButton(view: PetView, label: string) {
@@ -666,11 +669,12 @@ function renderPopover() {
   active.completion = task?.state === 'grin' ? task : undefined;
   const deadline = active.completion ? view.pet.completionDeadline : null;
   const signature = JSON.stringify([active.stage, view.pet.task, deadline, behavior.showTimer, behavior.autoHideSec]);
-  const quotaSignature = JSON.stringify(quotas);
+  const quotaNote = quotas.length ? quota?.note ?? undefined : undefined;
+  const quotaSignature = JSON.stringify([quotas, quotaNote]);
   if (active.signature !== signature) {
     active.signature = signature;
     const card = active.stage === 'info'
-      ? infoCard(view, behavior.showTimer, quotas)
+      ? infoCard(view, behavior.showTimer, quotas, quotaNote)
       : quoteBubble(view, active.quote ?? '');
     const line = element('div', 'auto-close-line');
     line.setAttribute('aria-hidden', 'true');
@@ -682,7 +686,7 @@ function renderPopover() {
     else startCountdown(line, (behavior.autoHideSec ?? 0) * 1000);
   } else if (quotaSignature !== active.quotaSignature) {
     const card = popover.querySelector<HTMLElement>('.info-card');
-    if (card) updateCardMetrics(card, task?.contextPct ?? null, quotas);
+    if (card) updateCardMetrics(card, task?.contextPct ?? null, quotas, quotaNote);
   }
   active.quotaSignature = quotaSignature;
   queueInputRegions();

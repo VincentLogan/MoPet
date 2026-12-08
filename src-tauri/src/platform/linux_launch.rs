@@ -7,11 +7,13 @@ use std::{
     time::Duration,
 };
 
-use super::{FocusResult, WindowHint};
+use super::{
+    matching::{client_identity, codex_thread_uri, ClientIdentity},
+    FocusResult, WindowHint,
+};
 
 pub struct Client {
-    pub name: &'static str,
-    pub identities: &'static [&'static str],
+    pub identity: ClientIdentity,
     executables: &'static [&'static str],
     desktop_entries: &'static [&'static str],
     install_paths: &'static [&'static str],
@@ -20,8 +22,7 @@ pub struct Client {
 pub fn client(agent_id: Option<&str>) -> Option<Client> {
     Some(match agent_id? {
         "antigravity" => Client {
-            name: "Antigravity",
-            identities: &["antigravity"],
+            identity: client_identity(agent_id)?,
             executables: &["antigravity"],
             desktop_entries: &["antigravity.desktop", "com.google.antigravity.desktop"],
             install_paths: &[
@@ -30,8 +31,7 @@ pub fn client(agent_id: Option<&str>) -> Option<Client> {
             ],
         },
         "codex" => Client {
-            name: "Codex（ChatGPT）",
-            identities: &["codex", "chatgpt"],
+            identity: client_identity(agent_id)?,
             executables: &["codex-desktop", "chatgpt-desktop", "chatgpt", "ChatGPT"],
             desktop_entries: &[
                 "codex-desktop.desktop",
@@ -43,8 +43,7 @@ pub fn client(agent_id: Option<&str>) -> Option<Client> {
             install_paths: &["/usr/lib/chatgpt/ChatGPT", "/opt/ChatGPT/ChatGPT"],
         },
         "claude" => Client {
-            name: "Claude Code",
-            identities: &["claude", "claudedesktop", "claudecode"],
+            identity: client_identity(agent_id)?,
             executables: &["claude-desktop", "anthropic-claude", "Claude"],
             desktop_entries: &[
                 "claude-desktop.desktop",
@@ -55,14 +54,7 @@ pub fn client(agent_id: Option<&str>) -> Option<Client> {
             install_paths: &["/opt/Claude/Claude", "/usr/lib/claude-desktop/claude"],
         },
         "deepseek" => Client {
-            name: "DeepSeek Harness",
-            identities: &[
-                "deepseek",
-                "deepseek-harness",
-                "deepseekharness",
-                "dsh",
-                "dshdesktop",
-            ],
+            identity: client_identity(agent_id)?,
             executables: &[
                 "dsh-desktop",
                 "deepseek-harness",
@@ -230,7 +222,7 @@ pub fn launch(hint: &WindowHint, client: Option<&Client>) -> FocusResult {
                     launched: true,
                     message: format!(
                         "正在启动 {}…",
-                        client.map_or("配置的客户端", |client| client.name)
+                        client.map_or("配置的客户端", |client| client.identity.name)
                     ),
                 }
             }
@@ -243,23 +235,11 @@ pub fn launch(hint: &WindowHint, client: Option<&Client>) -> FocusResult {
     if let Some(client) = client.filter(|_| !hint.cli) {
         FocusResult::unavailable(format!(
             "找不到 {} 的窗口或启动入口。可在控制台设置启动命令。",
-            client.name
+            client.identity.name
         ))
     } else {
         FocusResult::unavailable("找不到对应的 X11 窗口。可在控制台补充窗口标题关键字。")
     }
-}
-
-fn codex_thread_uri(id: &str) -> Option<String> {
-    let valid = id.len() == 36
-        && id.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        });
-    valid.then(|| format!("codex://threads/{id}"))
 }
 
 pub fn open_codex_thread(id: &str) -> Option<FocusResult> {
@@ -288,7 +268,10 @@ mod tests {
         let id = "01234567-89ab-cdef-0123-456789abcdef";
         assert_eq!(codex_thread_uri(id), Some(format!("codex://threads/{id}")));
         assert_eq!(codex_thread_uri("new"), None);
-        assert_eq!(codex_thread_uri("01234567-89ab-cdef-0123-456789abcdef?x"), None);
+        assert_eq!(
+            codex_thread_uri("01234567-89ab-cdef-0123-456789abcdef?x"),
+            None
+        );
     }
 
     #[test]

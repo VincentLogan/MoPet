@@ -241,7 +241,7 @@ function renderAdapters({ config, tasks: allTasks, adapters }: AppSnapshot) {
   mockForm.taskId = selectedTask?.taskId ?? '';
   const badge = (source: typeof adapters.codex) => `<span class="phase-pill">${adapterLabels[source.status]}</span>`;
   return `
-    <h2 class="section-title">Linux X11 与终端 CLI</h2>
+    <h2 class="section-title">本地状态适配器与终端 CLI</h2>
     <article class="panel-card">
       ${settingRow('Antigravity 本地状态适配器', badge(adapters.antigravity), `${adapters.antigravity.active} 个活跃会话`)}
       ${settingRow('Codex Desktop 与终端 CLI', badge(adapters.codex), `${adapters.codex.active} 个活跃会话`)}

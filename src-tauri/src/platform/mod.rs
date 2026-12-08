@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+#[cfg(any(target_os = "windows", test))]
+mod geometry;
 #[cfg(target_os = "linux")]
 mod linux_autostart;
 #[cfg(target_os = "linux")]
@@ -10,10 +12,22 @@ mod linux_launch;
 mod linux_x11;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod matching;
 #[cfg(target_os = "linux")]
 pub mod process;
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(target_os = "windows")]
+pub mod windows_instance;
+#[cfg(target_os = "windows")]
+mod windows_launch;
+#[cfg(target_os = "windows")]
+pub mod windows_overlay;
+#[cfg(target_os = "windows")]
+mod windows_process;
+#[cfg(target_os = "windows")]
+pub mod windows_quota;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -72,12 +86,17 @@ pub trait PlatformOps: Send + Sync {
 pub fn process_alive(pid: u32) -> bool {
     #[cfg(target_os = "linux")]
     return process::alive(pid);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    return windows::process_alive(pid);
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = pid;
         false
     }
 }
+
+#[cfg(target_os = "windows")]
+pub use windows::bind_cli;
 
 pub fn current() -> Box<dyn PlatformOps> {
     #[cfg(target_os = "linux")]

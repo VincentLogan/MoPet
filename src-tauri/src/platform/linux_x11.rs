@@ -8,20 +8,16 @@ use std::{
 };
 
 use super::{
-    linux_autostart,
-    linux_launch::{self, Client},
+    linux_autostart, linux_launch,
+    matching::{
+        identity_matches, match_desktop, match_window, window_id as xid, MatchError,
+        ProcessIdentity, Window, BROWSERS, TERMINALS,
+    },
     process::{self, Mux},
     FocusResult, PlatformOps, WindowHint,
 };
 
 pub struct LinuxX11;
-
-struct Window {
-    id: String,
-    pid: u32,
-    title: String,
-    class: String,
-}
 
 fn command(program: &str, args: &[&str]) -> Result<Output, String> {
     let output = Command::new(program)
@@ -62,18 +58,6 @@ fn parse_class(output: &str) -> Option<&str> {
     })
 }
 
-fn identity_matches(value: &str, identities: &[&str]) -> bool {
-    value
-        .split(|ch: char| !ch.is_ascii_alphanumeric())
-        .any(|word| identities.iter().any(|id| word.eq_ignore_ascii_case(id)))
-}
-
-#[derive(Default)]
-struct ProcessIdentity {
-    comm: String,
-    executable: String,
-}
-
 impl ProcessIdentity {
     fn read(pid: u32) -> Self {
         let comm = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
@@ -92,219 +76,6 @@ impl ProcessIdentity {
             .unwrap_or_default()
             .to_owned();
         Self { comm, executable }
-    }
-
-    fn matches(&self, identities: &[&str]) -> bool {
-        identity_matches(&self.comm, identities) || identity_matches(&self.executable, identities)
-    }
-}
-
-const BROWSERS: &[&str] = &[
-    "chrome",
-    "chromium",
-    "firefox",
-    "firefoxdeveloperedition",
-    "brave",
-    "edge",
-    "msedge",
-    "opera",
-    "vivaldi",
-    "librewolf",
-    "waterfox",
-    "zen",
-    "crx",
-];
-const TERMINALS: &[&str] = &[
-    "terminal", "kitty", "alacritty", "konsole", "xterm", "wezterm", "tilix", "ptyxis",
-    "ghostty", "terminator", "eterm", "rxvt", "yakuake", "guake",
-];
-
-fn match_desktop<'a>(
-    windows: &'a [Window],
-    hint: &WindowHint,
-    client: &Client,
-    identities: &HashMap<u32, ProcessIdentity>,
-    stacking: &[u64],
-) -> Option<&'a Window> {
-    let matches = |window: &Window, keyword: &str| {
-        let keyword = keyword.trim();
-        !keyword.is_empty()
-            && window
-                .title
-                .to_lowercase()
-                .contains(&keyword.to_lowercase())
-    };
-    let preferred = |window: &Window| {
-        hint.terminal_match
-            .as_deref()
-            .is_some_and(|keyword| matches(window, keyword))
-    };
-    let recognized = |window: &Window| {
-        let process = identities.get(&window.pid);
-        let browser = identity_matches(&window.class, BROWSERS)
-            || (window.class.is_empty()
-                && process.is_some_and(|process| process.matches(BROWSERS)));
-        !browser
-            && (identity_matches(&window.class, client.identities)
-                || process.is_some_and(|process| process.matches(client.identities)))
-    };
-    let mut candidates: Vec<_> = windows
-        .iter()
-        .filter(|window| {
-            window.pid != std::process::id() && (preferred(window) || recognized(window))
-        })
-        .collect();
-    let mut narrow = |filter: &dyn Fn(&Window) -> bool| {
-        if candidates.iter().any(|window| filter(window)) {
-            candidates.retain(|window| filter(window));
-        }
-    };
-    let title = hint
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|title| !title.is_empty());
-    if let Some(title) = title {
-        narrow(&|window| window.title.eq_ignore_ascii_case(title));
-        narrow(&|window| matches(window, title));
-    }
-    let project = hint
-        .workspace_path
-        .as_deref()
-        .and_then(|path| Path::new(path).file_name())
-        .and_then(|name| name.to_str());
-    for name in [project, hint.project_name.as_deref()]
-        .into_iter()
-        .flatten()
-    {
-        if !name.eq_ignore_ascii_case(client.name)
-            && !client
-                .identities
-                .iter()
-                .any(|id| name.eq_ignore_ascii_case(id))
-        {
-            narrow(&|window| matches(window, name));
-        }
-    }
-    narrow(&preferred);
-    if let Some(pid) = hint.pid {
-        narrow(&|window| window.pid == pid);
-    }
-    candidates.into_iter().max_by_key(|window| {
-        xid(&window.id).and_then(|id| stacking.iter().position(|&value| value == id))
-    })
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum MatchError {
-    Missing,
-    Ambiguous,
-}
-
-fn match_window<'a>(
-    windows: &'a [Window],
-    hint: &WindowHint,
-    ancestry: &[u32],
-) -> Result<&'a Window, MatchError> {
-    let normalize = |text: Option<&str>| {
-        text.map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(str::to_lowercase)
-    };
-    let title = normalize(hint.title.as_deref());
-    let preferred = normalize(hint.terminal_match.as_deref());
-    let workspace = hint
-        .workspace_path
-        .as_deref()
-        .and_then(|path| Path::new(path).file_name())
-        .and_then(|name| name.to_str());
-    let project = normalize(workspace.or(hint.project_name.as_deref())).filter(|name| {
-        !matches!(
-            name.as_str(),
-            "antigravity"
-                | "codex"
-                | "claude"
-                | "claude code"
-                | "deepseek"
-                | "deepseek harness"
-                | "dsh"
-        )
-    });
-    let eligible = || {
-        windows
-            .iter()
-            .filter(|window| window.pid != std::process::id())
-    };
-    let mut scoped = ancestry.iter().find_map(|pid| {
-        let matches: Vec<_> = eligible().filter(|window| window.pid == *pid).collect();
-        (!matches.is_empty()).then_some(matches)
-    });
-    let has_host = scoped.is_some();
-    if !has_host {
-        scoped = Some(eligible().collect());
-    }
-    let mut matches = scoped.unwrap_or_default();
-    // The configured keyword overrides a built-in client name within the
-    // candidate host, and can locate a custom title when there is no PID.
-    let preferred_matches: Vec<_> = matches
-        .iter()
-        .copied()
-        .filter(|window| {
-            preferred
-                .as_ref()
-                .is_some_and(|name| window.title.to_lowercase().contains(name))
-        })
-        .collect();
-    if !preferred_matches.is_empty() {
-        matches = preferred_matches;
-    } else {
-        let title_matches: Vec<_> = matches
-            .iter()
-            .copied()
-            .filter(|window| {
-                title.as_ref().is_some_and(|title| window.title.to_lowercase().contains(title))
-            })
-            .collect();
-        if !title_matches.is_empty() {
-            matches = title_matches;
-        } else if !has_host {
-            let Some(project) = &project else {
-                return Err(MatchError::Missing);
-            };
-            matches.retain(|window| {
-                identity_matches(&window.class, TERMINALS)
-                    && window.title.to_lowercase().contains(project)
-            });
-        }
-    }
-    if matches.len() > 1 {
-        if let Some(project) = &project {
-            let selected: Vec<_> = matches
-                .iter()
-                .copied()
-                .filter(|window| window.title.to_lowercase().contains(project))
-                .collect();
-            if !selected.is_empty() {
-                matches = selected;
-            }
-        }
-    }
-    if matches.len() > 1 {
-        if let Some(title) = &title {
-            let exact: Vec<_> = matches
-                .iter()
-                .copied()
-                .filter(|window| window.title.eq_ignore_ascii_case(title))
-                .collect();
-            if !exact.is_empty() {
-                matches = exact;
-            }
-        }
-    }
-    match matches.as_slice() {
-        [window] => Ok(window),
-        [] => Err(MatchError::Missing),
-        _ => Err(MatchError::Ambiguous),
     }
 }
 
@@ -371,10 +142,6 @@ fn active_window() -> Option<String> {
     let text = String::from_utf8_lossy(&output.stdout);
     let value = text.split_whitespace().next_back()?;
     (value != "0x0" && value.starts_with("0x")).then(|| value.to_owned())
-}
-
-fn xid(id: &str) -> Option<u64> {
-    u64::from_str_radix(id.strip_prefix("0x")?, 16).ok()
 }
 
 fn stacking_order() -> Vec<u64> {
@@ -453,17 +220,23 @@ impl PlatformOps for LinuxX11 {
                     .entry(window.pid)
                     .or_insert_with(|| ProcessIdentity::read(window.pid));
             }
-            match_desktop(&windows, hint, client, &identities, &stacking_order())
-                .or_else(|| {
-                    let window = match_window(&windows, hint, &ancestry).ok()?;
-                    (ancestry.contains(&window.pid)
-                        && !identity_matches(&window.class, BROWSERS)
-                        && !identities
-                            .get(&window.pid)
-                            .is_some_and(|process| process.matches(BROWSERS)))
-                    .then_some(window)
-                })
-                .ok_or(MatchError::Missing)
+            match_desktop(
+                &windows,
+                hint,
+                &client.identity,
+                &identities,
+                &stacking_order(),
+            )
+            .or_else(|| {
+                let window = match_window(&windows, hint, &ancestry).ok()?;
+                (ancestry.contains(&window.pid)
+                    && !identity_matches(&window.class, BROWSERS)
+                    && !identities
+                        .get(&window.pid)
+                        .is_some_and(|process| process.matches(BROWSERS)))
+                .then_some(window)
+            })
+            .ok_or(MatchError::Missing)
         } else {
             let terminal_id = if hint.cli && mux.is_none() {
                 hint.pid.and_then(process::terminal_window_id)
@@ -596,7 +369,7 @@ mod tests {
             match_desktop(
                 &windows,
                 &hint,
-                &dsh,
+                &dsh.identity,
                 &identities,
                 &[0x1003, 0x1002, 0x1004]
             )
@@ -605,7 +378,7 @@ mod tests {
             "0x1003"
         );
         assert_eq!(
-            match_desktop(&windows, &hint, &claude, &identities, &[])
+            match_desktop(&windows, &hint, &claude.identity, &identities, &[])
                 .unwrap()
                 .id,
             "0x1001"
@@ -646,21 +419,21 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            match_desktop(&windows, &hint, &codex, &processes, &[])
+            match_desktop(&windows, &hint, &codex.identity, &processes, &[])
                 .unwrap()
                 .id,
             windows[0].id
         );
-        assert!(match_desktop(&windows[1..], &hint, &codex, &processes, &[]).is_none());
+        assert!(match_desktop(&windows[1..], &hint, &codex.identity, &processes, &[]).is_none());
         assert_eq!(
-            match_desktop(&windows, &hint, &gravity, &processes, &[])
+            match_desktop(&windows, &hint, &gravity.identity, &processes, &[])
                 .unwrap()
                 .id,
             windows[1].id
         );
         hint.terminal_match = Some("Chromium".into());
         assert_eq!(
-            match_desktop(&windows, &hint, &codex, &processes, &[])
+            match_desktop(&windows, &hint, &codex.identity, &processes, &[])
                 .unwrap()
                 .id,
             windows[2].id
@@ -669,7 +442,7 @@ mod tests {
             comm: "aNtIgRaViTy\n".into(),
             ..Default::default()
         }
-        .matches(gravity.identities));
+        .matches(gravity.identity.identities));
     }
 
     #[test]
@@ -690,7 +463,7 @@ mod tests {
             match_desktop(
                 &windows,
                 hint,
-                &client,
+                &client.identity,
                 &HashMap::new(),
                 &[0x1003, 0x1002, 0x1001],
             )
@@ -775,17 +548,24 @@ mod tests {
     }
 
     #[test]
-    fn keeps_verified_terminal_with_generic_title_and_only_uses_terminal_classes_for_project_fallback() {
+    fn keeps_verified_terminal_with_generic_title_and_only_uses_terminal_classes_for_project_fallback(
+    ) {
         let mut windows: Vec<_> = [
             "0x1001 0 1234 host vincent@lab: ~/work",
             "0x1002 0 9876 host MoPet Project — Firefox",
-        ].into_iter().filter_map(parse_window).collect();
+        ]
+        .into_iter()
+        .filter_map(parse_window)
+        .collect();
         let hint = WindowHint {
             title: Some("Codex".into()),
             workspace_path: Some("/tmp/MoPet Project".into()),
             ..Default::default()
         };
-        assert_eq!(match_window(&windows, &hint, &[4321, 1234]).unwrap().id, "0x1001");
+        assert_eq!(
+            match_window(&windows, &hint, &[4321, 1234]).unwrap().id,
+            "0x1001"
+        );
         assert!(match_window(&windows, &hint, &[]).is_err());
         windows[0].title = "Terminal — MoPet Project".into();
         windows[0].class = "gnome-terminal.Gnome-terminal".into();

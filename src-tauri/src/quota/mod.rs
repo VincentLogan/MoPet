@@ -18,6 +18,7 @@ use crate::{
 };
 
 const PROVIDERS: [&str; 2] = ["antigravity", "codex"];
+const CACHE_MAX_AGE_MS: u64 = 30 * 60 * 1000;
 pub type Quotas = BTreeMap<String, AgentQuota>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -46,6 +47,8 @@ pub struct AgentQuota {
     pub note: Option<&'static str>,
     pub extra_summary: Option<String>,
     pub updated_at: Option<u64>,
+    #[serde(skip)]
+    cache_note: Option<&'static str>,
 }
 
 impl AgentQuota {
@@ -57,6 +60,7 @@ impl AgentQuota {
             weekly: None,
             extra_summary: None,
             updated_at: None,
+            cache_note: None,
         }
     }
 
@@ -66,6 +70,29 @@ impl AgentQuota {
             ..Self::status(QuotaStatus::Unavailable, Some(note))
         }
     }
+
+    fn transient(note: &'static str, cache_note: &'static str, now: u64) -> Self {
+        Self {
+            cache_note: Some(cache_note),
+            ..Self::unavailable(note, now)
+        }
+    }
+}
+
+pub fn merge_result(previous: Option<&AgentQuota>, next: AgentQuota, now: u64) -> AgentQuota {
+    if let Some((note, previous)) = next.cache_note.zip(previous).filter(|(_, previous)| {
+        previous.status == QuotaStatus::Ready
+            && (previous.five_hour.is_some() || previous.weekly.is_some())
+            && previous
+                .updated_at
+                .is_some_and(|at| now.saturating_sub(at) <= CACHE_MAX_AGE_MS)
+    }) {
+        return AgentQuota {
+            note: Some(note),
+            ..previous.clone()
+        };
+    }
+    next
 }
 
 fn reset_time(value: &Value) -> Option<u64> {
@@ -235,6 +262,44 @@ impl Poller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_fresh_quota_on_transient_failure_and_clears_it_on_auth_failure() {
+        let ready = AgentQuota {
+            five_hour: Some(QuotaWindow {
+                remaining_pct: 97,
+                resets_at: Some(5000),
+            }),
+            extra_summary: Some("其他模型 周 80%".into()),
+            updated_at: Some(1000),
+            ..AgentQuota::status(QuotaStatus::Ready, None)
+        };
+        let timeout = AgentQuota::transient("查询超时", "上次刷新超时，暂显示缓存", 2000);
+        let cached = merge_result(Some(&ready), timeout.clone(), 2000);
+        assert_eq!(
+            cached,
+            AgentQuota {
+                note: Some("上次刷新超时，暂显示缓存"),
+                ..ready.clone()
+            }
+        );
+        let transient = AgentQuota::transient("查询失败", "上次刷新失败，暂显示缓存", 2500);
+        assert_eq!(
+            merge_result(Some(&cached), transient, 2500).updated_at,
+            ready.updated_at
+        );
+        assert_eq!(merge_result(Some(&cached), ready.clone(), 3000).note, None);
+        let auth = AgentQuota::unavailable("请先登录", 3000);
+        assert_eq!(merge_result(Some(&cached), auth.clone(), 3000), auth);
+        assert_eq!(
+            merge_result(Some(&cached), timeout.clone(), 1001 + CACHE_MAX_AGE_MS),
+            timeout
+        );
+        assert_eq!(
+            merge_result(None, timeout, 3000).status,
+            QuotaStatus::Unavailable
+        );
+    }
 
     #[test]
     fn disables_queries_and_cancels_work_until_explicitly_enabled() {

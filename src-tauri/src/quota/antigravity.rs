@@ -15,7 +15,7 @@ use crate::state::now_ms;
 
 const USAGE: &[&str] = &["usage", "--json"];
 const LEGACY: &[&str] = &["--print", "/usage", "--output-format", "json"];
-const TIMEOUT: Duration = Duration::from_secs(15);
+const TIMEOUT: Duration = Duration::from_secs(30);
 const OUTPUT_LIMIT: u64 = 256 * 1024;
 
 #[derive(Default)]
@@ -38,6 +38,24 @@ fn binary(home: &Path) -> Option<PathBuf> {
         return Some(path.into());
     }
     let path = env::var_os("PATH").unwrap_or_default();
+    #[cfg(target_os = "windows")]
+    {
+        let roots = env::split_paths(&path)
+            .chain([home.join(".local/bin"), home.join(".local/opt/antigravity")])
+            .chain(env::var_os("APPDATA").map(|root| PathBuf::from(root).join("npm")))
+            .chain(env::var_os("LOCALAPPDATA").into_iter().flat_map(|root| {
+                let root = PathBuf::from(root);
+                [
+                    root.join("Programs/Antigravity"),
+                    root.join("Programs/Antigravity/bin"),
+                    root.join("Programs/Antigravity CLI"),
+                ]
+            }));
+        roots
+            .flat_map(|root| ["agy.exe", "agy.cmd", "agy.bat"].map(|bin| root.join(bin)))
+            .find(|candidate| candidate.is_file())
+    }
+    #[cfg(not(target_os = "windows"))]
     env::split_paths(&path)
         .map(|dir| dir.join("agy"))
         .chain([
@@ -59,7 +77,10 @@ fn binary(home: &Path) -> Option<PathBuf> {
         })
 }
 
-fn stop(child: &mut Child) {
+fn stop(
+    child: &mut Child,
+    #[cfg(target_os = "windows")] job: Option<std::os::windows::io::OwnedHandle>,
+) {
     #[cfg(unix)]
     {
         // The CLI can have descendants holding its pipes; stop the entire isolated group.
@@ -70,6 +91,8 @@ fn stop(child: &mut Child) {
             .stderr(Stdio::null())
             .status();
     }
+    #[cfg(target_os = "windows")]
+    crate::platform::windows_quota::stop_tree(child, job);
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -105,6 +128,8 @@ fn command_output(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
+    #[cfg(target_os = "windows")]
+    crate::platform::windows_quota::hide_console(&mut command);
     if Instant::now() >= deadline {
         return Err(Error::Timeout);
     }
@@ -118,6 +143,8 @@ fn command_output(
                 Error::Failed
             }
         })?;
+    #[cfg(target_os = "windows")]
+    let job = crate::platform::windows_quota::attach_job(&child);
     let (send, receive) = mpsc::channel();
     for (index, mut pipe) in [
         Box::new(child.stdout.take().unwrap()) as Box<dyn Read + Send>,
@@ -150,12 +177,20 @@ fn command_output(
             None
         };
         if let Some(error) = error {
-            stop(&mut child);
+            stop(
+                &mut child,
+                #[cfg(target_os = "windows")]
+                job,
+            );
             return Err(error);
         }
         while let Ok((index, bytes)) = receive.try_recv() {
             let Some(bytes) = bytes else {
-                stop(&mut child);
+                stop(
+                    &mut child,
+                    #[cfg(target_os = "windows")]
+                    job,
+                );
                 return Err(Error::Failed);
             };
             output[index] = Some(bytes);
@@ -170,7 +205,11 @@ fn command_output(
             }
             Ok(_) => (),
             Err(_) => {
-                stop(&mut child);
+                stop(
+                    &mut child,
+                    #[cfg(target_os = "windows")]
+                    job,
+                );
                 return Err(Error::Failed);
             }
         }
@@ -231,13 +270,12 @@ impl Cli {
         generation: u64,
         timeout: Duration,
     ) -> Option<AgentQuota> {
-        let deadline = Instant::now() + timeout;
         let mut output = command_output(
             bin,
             if self.legacy { LEGACY } else { USAGE },
             poller,
             generation,
-            deadline,
+            Instant::now() + timeout,
         );
         if output.as_ref().is_ok_and(|bytes| {
             serde_json::from_slice::<Value>(bytes)
@@ -252,7 +290,7 @@ impl Cli {
             output = Err(Error::Unsupported);
         }
         if matches!(output, Err(Error::Unsupported)) && !self.legacy {
-            output = command_output(bin, LEGACY, poller, generation, deadline);
+            output = command_output(bin, LEGACY, poller, generation, Instant::now() + timeout);
             self.legacy = output
                 .as_ref()
                 .ok()
@@ -262,20 +300,26 @@ impl Cli {
         let now = now_ms();
         match output {
             Ok(bytes) => Some(parse(&bytes, now).unwrap_or_else(|| {
-                AgentQuota::unavailable(
-                    if classify(&bytes, &[]) == Error::Auth {
-                        "请先在终端登录 agy"
-                    } else {
-                        "agy 未返回可用额度"
-                    },
-                    now,
-                )
+                if classify(&bytes, &[]) == Error::Auth {
+                    AgentQuota::unavailable("请先在终端登录 agy", now)
+                } else {
+                    AgentQuota::transient("agy 未返回可用额度", "上次刷新失败，暂显示缓存", now)
+                }
             })),
             Err(Error::Cancelled) => None,
+            Err(Error::Timeout) => Some(AgentQuota::transient(
+                "agy 额度查询超时",
+                "上次刷新超时，暂显示缓存",
+                now,
+            )),
+            Err(Error::Failed) => Some(AgentQuota::transient(
+                "agy 额度查询失败",
+                "上次刷新失败，暂显示缓存",
+                now,
+            )),
             Err(error) => Some(AgentQuota::unavailable(
                 match error {
                     Error::Missing => "未找到官方 agy 命令",
-                    Error::Timeout => "agy 额度查询超时",
                     Error::Auth => "请先在终端登录 agy",
                     Error::Unsupported => "当前 agy 版本不支持额度查询",
                     _ => "agy 额度查询失败",
@@ -445,6 +489,20 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn legacy_retry_gets_its_own_timeout_budget() {
+        let fixture = Fixture::new();
+        let path = fixture.executable(&format!(
+            "sleep 0.4\nif [ \"$1\" = usage ]; then echo 'unknown command' >&2; exit 1; fi\nprintf '%s\\n' '{SAMPLE}'"
+        ));
+        let poller = Poller::new(&Config::default());
+        let (_, generation) = poller.wait();
+        let quota = Cli::default()
+            .query_bin(&path, &poller, generation, Duration::from_millis(650))
+            .unwrap();
+        assert_eq!(quota.status, QuotaStatus::Ready);
     }
 
     #[test]

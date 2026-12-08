@@ -12,18 +12,19 @@ use crate::state::Task;
 
 const TAIL_BYTES: u64 = 512 * 1024;
 const HISTORY_MS: u64 = 24 * 60 * 60 * 1000;
+const CLOCK_SKEW_MS: i64 = 60_000;
 
 pub(super) struct CancellationLog {
-    path: PathBuf,
-    stamp: Option<(u64, SystemTime)>,
+    paths: Vec<PathBuf>,
+    stamps: HashMap<PathBuf, Stamp>,
     cancelled: HashMap<String, u64>,
 }
 
 impl CancellationLog {
-    pub(super) fn new(path: PathBuf) -> Self {
+    pub(super) fn new(paths: Vec<PathBuf>) -> Self {
         Self {
-            path,
-            stamp: None,
+            paths,
+            stamps: HashMap::new(),
             cancelled: HashMap::new(),
         }
     }
@@ -40,19 +41,20 @@ impl CancellationLog {
                 || task
                     .task_id
                     .strip_prefix("ag:")
-                    .and_then(|id| self.cancelled.get(id))
+                    .and_then(|id| self.cancelled.get(&id.to_ascii_lowercase()))
                     .is_none_or(|&time| time < task.started_at)
         });
     }
 
     fn read(&mut self) {
-        let Some((stamp, events)) = read_events(&self.path, self.stamp) else {
-            return;
-        };
-        self.stamp = Some(stamp);
-        for (id, at) in events {
-            let time = self.cancelled.entry(id).or_default();
-            *time = (*time).max(at);
+        for path in &self.paths {
+            if let Some((stamp, events)) = read_events(path, self.stamps.get(path).copied()) {
+                self.stamps.insert(path.clone(), stamp);
+                for (id, at) in events {
+                    let time = self.cancelled.entry(id).or_default();
+                    *time = (*time).max(at);
+                }
+            }
         }
     }
 }
@@ -93,23 +95,36 @@ fn read_events(path: &Path, previous: Option<Stamp>) -> Option<(Stamp, Vec<Cance
 
 // The desktop writes user stops to its language-server log, even when the transcript is silent.
 fn parse(line: &str, modified: DateTime<Local>) -> Option<Cancellation> {
-    let (header, id) = line.split_once("] CancelCascadeInvocation requested: cascade_id=")?;
-    let id = id.split_whitespace().next().filter(|id| is_id(id))?;
+    let (header, message) = line.split_once("] ")?;
+    let (rpc, args) = message.split_once(" requested:")?;
+    if !matches!(
+        rpc,
+        "CancelCascadeInvocation" | "CancelCascade" | "CancelCascadeSteps"
+    ) {
+        return None;
+    }
+    let id = args
+        .split_whitespace()
+        .find_map(|field| field.strip_prefix("cascade_id="))?;
+    let id = id.trim_matches('"');
+    if !is_id(id) {
+        return None;
+    }
     let header = header
         .rsplit_once("google.Init: ")
         .map_or(header, |(_, log)| log);
     let mut fields = header.split_whitespace();
-    let month_day = fields.next()?.strip_prefix('I')?;
+    let month_day = fields.next()?.strip_prefix(['I', 'W', 'E', 'F'])?;
     let time = fields.next()?;
-    fields.next()?; // PID
-    if !fields.next()?.starts_with("rpcs_backend.go:") {
-        return None;
-    }
+    fields.next()?.parse::<u32>().ok()?;
+    let (_, line_number) = fields.next()?.rsplit_once(".go:")?;
+    line_number.parse::<u32>().ok()?;
 
     // Go's log prefix uses local time and omits the year. The file timestamp also
     // disambiguates the previous year when a log is read across New Year's Eve.
-    let latest = modified.timestamp_millis();
-    let timestamp = [modified.year(), modified.year() - 1]
+    // Go and the filesystem can sample different realtime clocks on Linux.
+    let latest = modified.timestamp_millis().saturating_add(CLOCK_SKEW_MS);
+    let timestamp = [modified.year() + 1, modified.year(), modified.year() - 1]
         .into_iter()
         .find_map(|year| {
             let naive = NaiveDateTime::parse_from_str(
@@ -124,7 +139,7 @@ fn parse(line: &str, modified: DateTime<Local>) -> Option<Cancellation> {
                 .map(|date| date.timestamp_millis())
                 .find(|&date| date <= latest)
         })?;
-    Some((id.to_owned(), timestamp.try_into().ok()?))
+    Some((id.to_ascii_lowercase(), timestamp.try_into().ok()?))
 }
 
 pub(super) fn is_id(id: &str) -> bool {
@@ -160,7 +175,7 @@ mod tests {
             fs::write(file, format!("{}\n", input(&started))).unwrap();
         }
         let log = root.join("language_server.log");
-        let mut cancellations = CancellationLog::new(log.clone());
+        let mut cancellations = CancellationLog::new(vec![log.clone()]);
         let now_ms = now.timestamp_millis() as u64;
         let mut adapter = super::super::LogAdapter::<antigravity::Antigravity>::new(
             root.clone(),
@@ -173,6 +188,8 @@ mod tests {
         write!(log, "ERROR: logging before google.Init: I{}   88122 rpcs_backend.go:484] CancelCascadeInvocation requested: cascade_id={stopped} kill_background_tasks=false", now.format("%m%d %H:%M:%S%.6f")).unwrap();
         assert!(adapter.poll(now_ms + 1600, |_| {}).is_empty());
         writeln!(log).unwrap();
+        log.set_modified(SystemTime::from(now - chrono::TimeDelta::milliseconds(5)))
+            .unwrap();
         assert!(matches!(
             adapter.poll(now_ms + 3200, |_| {}).as_slice(),
             [AdapterEvent::Remove(id)] if id == &format!("ag:{stopped}")
@@ -188,5 +205,20 @@ mod tests {
             [AdapterEvent::Upsert(task)] if task.task_id == format!("ag:{stopped}")
         ));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn parses_variants_across_new_year_using_the_local_file_time() {
+        let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let january = Local.with_ymd_and_hms(2027, 1, 1, 0, 0, 5).unwrap();
+        let december = Local.with_ymd_and_hms(2026, 12, 31, 23, 59, 55).unwrap();
+        let line = format!(
+            "W1231 23:59:55.000000  12 other.go:71] CancelCascadeSteps requested: cascade_id={id}"
+        );
+        assert_eq!(
+            parse(&line, january),
+            Some((id.into(), december.timestamp_millis() as u64))
+        );
+        assert!(parse(&line.replace("requested:", "failed:"), january).is_none());
     }
 }

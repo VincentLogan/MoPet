@@ -25,7 +25,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data:; style-src 'self' 'unsafe-inline'",
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost https://ipc.localhost; img-src 'self' asset: http://asset.localhost https://asset.localhost data:; style-src 'self' 'unsafe-inline'",
       "assetProtocol": { "enable": true, "scope": [] }
     }
   },
@@ -34,7 +34,7 @@
     "category": "Utility",
     "licenseFile": "../LICENSE",
     "shortDescription": "AI 编码 Agent 桌面伴侣",
-    "longDescription": "MoPet 是一款轻量级 Linux X11 桌面伴侣，支持 Antigravity、Codex、Claude Code 与 DeepSeek Harness 的只读任务状态感知、窗口聚焦与自定义皮肤。",
+    "longDescription": "MoPet 是一款支持 Linux X11 与 Windows 10/11 的桌面伴侣，支持 Antigravity、Codex、Claude Code 与 DeepSeek Harness 的只读任务状态感知、窗口聚焦与自定义皮肤。",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -46,6 +46,14 @@
       "resources/skins": "skins",
       "../LICENSE": "LICENSE",
       "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": true
+      }
     },
     "linux": {
       "deb": {

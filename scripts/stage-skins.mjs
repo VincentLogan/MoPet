@@ -76,6 +76,10 @@ function stageSkins() {
     return;
   }
   if (!process.argv.includes('--all')) {
+    if (process.argv.includes('--allow-missing') && !fs.existsSync(assetsDir)) {
+      console.log('[stage-skins] assets/ not found; building without bundled skins');
+      return;
+    }
     stageDefaults();
     return;
   }
