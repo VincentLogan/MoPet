@@ -134,3 +134,7 @@
 
 - Linux AMD64 `src-tauri/target/share/MoPet_0.4.0_amd64.deb`
 - Windows x64 `src-tauri/target/share/MoPet_0.4.0_x64-setup.exe`（Linux 交叉构建，未签名）
+
+### 发布后的 Windows CI 修复
+
+`v0.4.0` 的首次 GitHub Actions 运行中，Linux 通过，Windows 的四项工作区测试失败。Antigravity、Claude Code 和 DeepSeek 现在按路径是否有根来识别日志中的工作区，兼容 Windows 盘符、UNC 路径和 WSL 的 `/...` 路径。修复后的流水线从 `main` 运行。[首次失败的构建](https://github.com/VincentLogan/MoPet/actions/runs/48092718697)

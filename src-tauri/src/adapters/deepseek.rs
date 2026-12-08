@@ -327,7 +327,7 @@ impl LogSession for DeepSeek {
         }
         if let Some(path) = first_text(data, &["cwd", "workspacePath", "workspace_path"])
             .or_else(|| first_text(row, &["cwd", "workspacePath", "workspace_path"]))
-            .filter(|path| Path::new(path).is_absolute())
+            .filter(|path| Path::new(path).has_root())
         {
             if self.workspace.as_deref() != Some(path) {
                 self.workspace = Some(path.into());

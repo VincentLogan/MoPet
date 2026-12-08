@@ -118,7 +118,7 @@ impl LogSession for Claude {
         }
         if let Some(cwd) = row["cwd"]
             .as_str()
-            .filter(|cwd| Path::new(cwd).is_absolute())
+            .filter(|cwd| Path::new(cwd).has_root())
         {
             if self.workspace.as_deref() != Some(cwd) {
                 self.workspace = Some(cwd.into());

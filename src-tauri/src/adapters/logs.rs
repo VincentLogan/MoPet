@@ -817,6 +817,7 @@ mod tests {
         assert!(adapter.poll(t + 7800, |_| {}).is_empty());
 
         // A replacement inode and shorter byte stream both need a fresh decoder/cursor.
+        drop(file);
         let replacement = root.0.join("replacement.tmp");
         fs::write(
             &replacement,

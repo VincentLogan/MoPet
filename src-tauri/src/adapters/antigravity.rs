@@ -392,7 +392,8 @@ fn metadata_workspace(metadata: &str) -> Option<&str> {
             })
             .map_or(line, |(_, path)| path);
         let path = candidate.trim().trim_matches(['`', '"']);
-        Path::new(path).is_absolute().then_some(path)
+        // Workspace metadata may contain a POSIX-rooted path from WSL on Windows.
+        Path::new(path).has_root().then_some(path)
     })
 }
 
@@ -402,7 +403,7 @@ fn mentioned_project(text: &str) -> Option<String> {
         .find_map(|mention| {
             let (name, _) = mention.split_once(']')?;
             let path = Path::new(name.trim());
-            if path.is_absolute() {
+            if path.has_root() {
                 let directory = if path.extension().is_some() {
                     path.parent()?
                 } else {
@@ -549,5 +550,18 @@ mod tests {
             task.window_hint.unwrap().workspace_path.as_deref(),
             Some("/tmp/Project Name")
         );
+
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                metadata_workspace(r"Workspace Path: `C:\Work\MoPet`"),
+                Some(r"C:\Work\MoPet")
+            );
+            assert_eq!(
+                mentioned_project(r"@[\\server\projects\MoPet\README.md]").as_deref(),
+                Some("MoPet")
+            );
+            assert_eq!(metadata_workspace(r"Workspace Path: C:MoPet"), None);
+        }
     }
 }

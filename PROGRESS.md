@@ -17,4 +17,5 @@
 
 - Antigravity 停止日志允许文件时间偏差。Linux X11 回放验证日志领先文件时间 5ms 时正常退场，并可在同一会话继续。官方 agy 已确认提供 5h 和周窗口。每次查询有独立的 30 秒超时，瞬时失败可保留近 30 分钟的额度缓存。
 - 发布 Linux AMD64 `.deb` 与 Windows x64 NSIS 测试安装器，两个安装包均包含四套默认立绘。Windows 桌面交互待实机验收。
+- 发布后修复 Windows CI 中的工作区识别问题。Antigravity、Claude Code 和 DeepSeek 在 Windows 上可保留 WSL 路径中的项目名。
 - 本版基于 `round/R012`（`5df7055`），发布标签为 `v0.4.0`。[当前交接](HANDOFF.md)
