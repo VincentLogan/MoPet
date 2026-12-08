@@ -14,6 +14,7 @@ use crate::adapters::{
 };
 
 const TAIL_BYTES: u64 = 256 * 1024;
+const EXTENDED_TAIL_BYTES: u64 = 4 * 1024 * 1024;
 const FILE_LIMIT: usize = 10;
 
 #[derive(Deserialize)]
@@ -34,6 +35,7 @@ struct Payload {
 
 #[derive(Deserialize)]
 struct Limits {
+    limit_id: Option<String>,
     primary: Option<Window>,
     secondary: Option<Window>,
 }
@@ -74,10 +76,25 @@ impl Window {
 
 fn tail(path: &Path, modified: u64, now: u64) -> Option<(u64, AgentQuota)> {
     let mut file = File::open(path).ok()?;
-    let start = file.metadata().ok()?.len().saturating_sub(TAIL_BYTES);
+    let len = file.metadata().ok()?.len();
+    read_tail(&mut file, len, TAIL_BYTES, modified, now).or_else(|| {
+        (len > TAIL_BYTES).then(|| read_tail(&mut file, len, EXTENDED_TAIL_BYTES, modified, now))?
+    })
+}
+
+fn read_tail(
+    file: &mut File,
+    len: u64,
+    budget: u64,
+    modified: u64,
+    now: u64,
+) -> Option<(u64, AgentQuota)> {
+    let start = len.saturating_sub(budget);
     file.seek(SeekFrom::Start(start.saturating_sub(1))).ok()?;
-    let mut bytes = Vec::with_capacity(TAIL_BYTES as usize + 1);
-    file.take(TAIL_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    let mut bytes = Vec::new();
+    file.take(len - start.saturating_sub(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
     let bytes = if start > 0 {
         &bytes[bytes.iter().position(|&byte| byte == b'\n')? + 1..]
     } else {
@@ -96,7 +113,15 @@ fn tail(path: &Path, modified: u64, now: u64) -> Option<(u64, AgentQuota)> {
         if row.kind != "event_msg" || row.payload.kind != "token_count" {
             continue;
         }
-        let Limits { primary, secondary } = &row.payload.rate_limits;
+        let Limits {
+            limit_id,
+            primary,
+            secondary,
+        } = &row.payload.rate_limits;
+        // Model-specific counters can have a separate window and must not mask the account quota.
+        if limit_id.as_deref().is_some_and(|id| id != "codex") {
+            continue;
+        }
         let windows = [primary.as_ref(), secondary.as_ref()];
         let choose = |weekly: bool| {
             windows
@@ -199,5 +224,25 @@ mod tests {
             query(&root, now, || true).unwrap().status,
             QuotaStatus::Unavailable
         );
+    }
+
+    #[test]
+    fn finds_account_quota_behind_large_output_and_model_quota() {
+        let path = std::env::temp_dir().join(format!("mopet-quota-tail-{}", std::process::id()));
+        let mut file = File::create(&path).unwrap();
+        writeln!(file, r#"{{"timestamp":1900000000,"type":"event_msg","payload":{{"type":"token_count","rate_limits":{{"limit_id":"codex","primary":{{"window_minutes":300,"used_percent":3.0,"resets_at":1900017500}}}}}}}}"#).unwrap();
+        file.write_all(&vec![b'x'; TAIL_BYTES as usize + 1024])
+            .unwrap();
+        writeln!(file).unwrap();
+        writeln!(file, r#"{{"timestamp":1900000001,"type":"event_msg","payload":{{"type":"token_count","rate_limits":{{"limit_id":"codex_test_model","primary":{{"window_minutes":300,"used_percent":0,"resets_at":1900017500}}}}}}}}"#).unwrap();
+        let now = 1_900_000_002_000;
+        assert_eq!(
+            tail(&path, now, now).unwrap().1.five_hour.unwrap(),
+            QuotaWindow {
+                remaining_pct: 97,
+                resets_at: Some(1_900_017_500_000),
+            }
+        );
+        fs::remove_file(path).unwrap();
     }
 }

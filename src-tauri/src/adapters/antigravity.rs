@@ -1,4 +1,7 @@
+mod cancellation;
+
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -17,11 +20,11 @@ const WORK_IDLE_MS: u64 = 180_000;
 
 #[derive(Default)]
 pub struct Antigravity {
-    conversation: bool,
     task: Option<Task>,
     clock: RoundClock,
     compact_round: bool,
     last_context_window: Option<u64>,
+    subagents: HashSet<String>,
 }
 
 pub fn adapter(home: &Path, now: u64) -> LogAdapter<Antigravity> {
@@ -43,6 +46,22 @@ pub fn adapter(home: &Path, now: u64) -> LogAdapter<Antigravity> {
             cli.map_or_else(|| home.join(".gemini/antigravity-cli/brain"), PathBuf::from),
             true,
         );
+    }
+    let language_log = std::env::var_os("MOPET_ANTIGRAVITY_LOG")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            (desktop.is_none() && cfg!(target_os = "linux")).then(|| {
+                let config = std::env::var_os("XDG_CONFIG_HOME")
+                    .filter(|path| !path.is_empty())
+                    .map_or_else(|| home.join(".config"), PathBuf::from);
+                config.join("Antigravity/logs/language_server.log")
+            })
+        });
+    if let Some(path) = language_log {
+        let mut cancellations = cancellation::CancellationLog::new(path);
+        adapter =
+            adapter.with_task_filter(move |tasks, now| cancellations.remove_cancelled(tasks, now));
     }
     adapter
 }
@@ -80,15 +99,15 @@ impl LogSession for Antigravity {
                 self.task = None;
                 self.clock.reset();
                 self.compact_round = false;
+                self.subagents.clear();
             }
             return;
         }
         if kind == "USER_INPUT" {
             let content = row["content"].as_str().unwrap_or_default();
-            if !self.conversation
-                && row["source"]
-                    .as_str()
-                    .is_some_and(|source| source != "USER_EXPLICIT")
+            if row["source"]
+                .as_str()
+                .is_some_and(|source| source != "USER_EXPLICIT")
             {
                 return;
             }
@@ -103,7 +122,7 @@ impl LogSession for Antigravity {
             else {
                 return;
             };
-            self.conversation = true;
+            self.subagents.clear();
             let request = tag(content, "USER_REQUEST")
                 .unwrap_or_else(|| content.split('<').next().unwrap_or_default());
             self.compact_round = request
@@ -163,8 +182,19 @@ impl LogSession for Antigravity {
         let Some(task) = self.task.as_mut() else {
             return;
         };
-        if task.state == TaskState::Grin || kind == "SYSTEM_MESSAGE" {
+        if task.state == TaskState::Grin {
             return;
+        }
+        if kind == "SYSTEM_MESSAGE" {
+            for sender in subagent_senders(row) {
+                self.subagents.remove(sender);
+            }
+            return;
+        }
+        if kind == "GENERIC" && status == "DONE" {
+            if let Some(id) = created_subagent(row) {
+                self.subagents.insert(id);
+            }
         }
         if kind == "CHECKPOINT" {
             update_context(
@@ -203,13 +233,14 @@ impl LogSession for Antigravity {
             || asks;
         let next = if waiting {
             Some(TaskState::Wait)
-        } else if (kind == "PLANNER_RESPONSE"
-            && tools.is_empty()
-            && status == "DONE"
-            && row["content"]
-                .as_str()
-                .is_some_and(|content| !content.trim().is_empty()))
-            || kind == "ERROR_MESSAGE"
+        } else if self.subagents.is_empty()
+            && ((kind == "PLANNER_RESPONSE"
+                && tools.is_empty()
+                && status == "DONE"
+                && row["content"]
+                    .as_str()
+                    .is_some_and(|content| !content.trim().is_empty()))
+                || kind == "ERROR_MESSAGE")
         {
             Some(TaskState::Grin)
         } else if matches!(kind, "PLANNER_RESPONSE" | "TOOL_RESULT" | "TOOL_RESPONSE")
@@ -245,6 +276,37 @@ impl LogSession for Antigravity {
     fn task(&self) -> Option<Task> {
         self.task.clone()
     }
+
+    fn awaiting_background_work(&self) -> bool {
+        !self.subagents.is_empty()
+    }
+}
+
+fn created_subagent(row: &Value) -> Option<String> {
+    let content = row["content"].as_str()?;
+    let (_, descriptor) = content.split_once("\nCreated the following subagent:\n")?;
+    // This is the descriptor emitted in the tool result. It is followed by explanatory text.
+    let metadata = serde_json::Deserializer::from_str(descriptor)
+        .into_iter::<Value>()
+        .next()?
+        .ok()?;
+    metadata["conversationId"]
+        .as_str()
+        .filter(|id| cancellation::is_id(id))
+        .map(str::to_owned)
+}
+
+fn subagent_senders(row: &Value) -> impl Iterator<Item = &str> {
+    row["content"]
+        .as_str()
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let header = line.strip_prefix("[Message] ")?.split_once(" content=")?.0;
+            header
+                .split_whitespace()
+                .find_map(|field| field.strip_prefix("sender="))
+        })
 }
 
 fn update_context(task: &mut Task, row: &Value, window: Option<u64>) {
@@ -343,6 +405,46 @@ fn mentioned_project(text: &str) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn delegation_acknowledgement_stays_working_until_the_parent_finishes() {
+        let path = Path::new("/test/brain/one/.system_generated/logs/transcript.jsonl");
+        let mut session = Antigravity::default();
+        let child = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let another = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let notice = |sender: &str| json!({"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":format!("<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-08T08:03:25Z sender={sender} priority=1 content=result\n</SYSTEM_MESSAGE>")});
+        let answer =
+            |content: &str| json!({"type":"PLANNER_RESPONSE","status":"DONE","content":content});
+        session.record(
+            &json!({"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Run in parallel"}),
+            path,
+            1000,
+        );
+        session.record(
+            &json!({"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"invoke_subagent"},{"name":"invoke_subagent"}]}),
+            path,
+            2000,
+        );
+        for id in [child, another] {
+            session.record(
+                &json!({"type":"GENERIC","status":"DONE","content":format!("Completed At: 2026-12-08T08:02:34Z\n\nCreated the following subagent:\n{{\"conversationId\":\"{id}\"}}\n\nTool usage notes.")}),
+                path,
+                3000,
+            );
+        }
+        session.record(&answer("Subagents started"), path, 4000);
+        assert_eq!(session.task().unwrap().state, TaskState::Work);
+        assert!(session.awaiting_background_work());
+        session.record(&notice(child), path, 5000);
+        session.record(&answer("One result received"), path, 6000);
+        assert_eq!(session.task().unwrap().state, TaskState::Work);
+        session.record(&notice(another), path, 7000);
+        assert_eq!(session.task().unwrap().state, TaskState::Work);
+        assert!(!session.awaiting_background_work());
+        session.record(&answer("Final answer"), path, 8000);
+        assert_eq!(session.task().unwrap().state, TaskState::Grin);
+        assert_eq!(session.task().unwrap().started_at, 1000);
+    }
 
     #[test]
     fn only_explicit_compact_finishes_on_checkpoint_and_cancellation_clears_it() {

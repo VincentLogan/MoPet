@@ -20,6 +20,9 @@ const MAX_HISTORY_MS: u64 = 24 * 60 * 60 * 1000;
 pub trait LogSession: Default {
     fn record(&mut self, row: &Value, file: &Path, modified: u64);
     fn task(&self) -> Option<Task>;
+    fn awaiting_background_work(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -32,6 +35,8 @@ pub enum LogStatus {
     Unavailable,
 }
 
+type TaskFilter = Box<dyn FnMut(&mut Vec<(PathBuf, Task)>, u64) + Send>;
+
 pub struct LogAdapter<S: LogSession> {
     roots: Vec<(PathBuf, bool)>,
     locate: fn(&Path) -> Vec<PathBuf>,
@@ -39,6 +44,7 @@ pub struct LogAdapter<S: LogSession> {
     published: HashMap<String, Task>,
     started: u64,
     work_idle_ms: Option<u64>,
+    filter: Option<TaskFilter>,
     pub status: LogStatus,
 }
 
@@ -51,6 +57,7 @@ impl<S: LogSession> LogAdapter<S> {
             published: HashMap::new(),
             started,
             work_idle_ms: None,
+            filter: None,
             status: LogStatus::Starting,
         }
     }
@@ -62,6 +69,14 @@ impl<S: LogSession> LogAdapter<S> {
 
     pub fn with_work_idle_ms(mut self, timeout: u64) -> Self {
         self.work_idle_ms = Some(timeout);
+        self
+    }
+
+    pub fn with_task_filter(
+        mut self,
+        filter: impl FnMut(&mut Vec<(PathBuf, Task)>, u64) + Send + 'static,
+    ) -> Self {
+        self.filter = Some(Box::new(filter));
         self
     }
 
@@ -124,6 +139,9 @@ impl<S: LogSession> LogAdapter<S> {
                 tasks.push((path, task));
             }
         }
+        if let Some(filter) = &mut self.filter {
+            filter(&mut tasks, now);
+        }
         bind(&mut tasks);
         let mut current: HashMap<String, Task> = HashMap::new();
         for (path, mut task) in tasks {
@@ -148,15 +166,15 @@ impl<S: LogSession> LogAdapter<S> {
                     }
                 }
             }
-            let modified = self.files[&path]
-                .stamp
-                .map_or(0, |(_, modified)| epoch_ms(modified));
+            let cursor = &self.files[&path];
+            let modified = cursor.stamp.map_or(0, |(_, modified)| epoch_ms(modified));
             let pid = task.window_hint.as_ref().and_then(|hint| hint.pid);
-            let idle_limit = if task.state == TaskState::Work {
-                self.work_idle_ms.unwrap_or(MAX_IDLE_MS)
-            } else {
-                MAX_IDLE_MS
-            };
+            let idle_limit =
+                if task.state == TaskState::Work && !cursor.session.awaiting_background_work() {
+                    self.work_idle_ms.unwrap_or(MAX_IDLE_MS)
+                } else {
+                    MAX_IDLE_MS
+                };
             if task.state != TaskState::Grin
                 && now.saturating_sub(modified) >= idle_limit
                 && !pid.is_some_and(crate::platform::process_alive)

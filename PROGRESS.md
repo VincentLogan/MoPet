@@ -4,7 +4,7 @@
 
 - Tauri v2 Linux X11 桌宠。透明置顶、输入区穿透和四边吸附。单宠换位可关闭，主宠顺序持久化并与控制台同步。新增分身按加入顺序追加到队尾，允许跨 Agent 交错换位。
 - 本地三层皮肤扫描（随包内置资源 → 开发期 `../assets` → 用户配置目录 `~/.config/mopet/skins/`，后者覆盖前者）、导入及预解码。高 DPI 画布绘制待机、思考、待确认和摸头动效。主宠原地切帧，信息卡和彩蛋气泡保留首开预热。在静止或隐藏时暂停立绘刷新。
-- Antigravity、Codex、Claude Code 和 DeepSeek Harness 的本地只读日志适配，包含 Antigravity CLI（`agy`）和 Codex 终端会话。显示顶层会话的思考、待确认、完成、计时和可用的上下文占比。Antigravity 取消或暂停事件使任务直接退场。DeepSeek Harness 支持明文 JSONL 和拼接的校验 Zstd 帧。
+- Antigravity、Codex、Claude Code 和 DeepSeek Harness 的本地只读日志适配，包含 Antigravity CLI（`agy`）和 Codex 终端会话。显示顶层会话的思考、待确认、完成、计时和可用的上下文占比。Antigravity 桌面端主动停止时撤下对应任务，主任务等待子 agent 期间保持思考状态。DeepSeek Harness 支持明文 JSONL 和拼接的校验 Zstd 帧。
 - 「交互与台词 → 用量与额度展示」可管理 Antigravity 和 Codex 的剩余额度条。默认每两分钟刷新，支持选择 5 小时、每周或两个窗口，也可仅手动刷新。关闭额度后停止查询。
 - 完成时庆祝 2.4 秒。完成卡的底部倒计时条从 8 秒开始，超时自动收起并释放对应桌宠位置。点击卡片正文可提前收起并尝试切回会话，互动台词气泡也可点击跳转。
 - Linux X11 的卡片和台词气泡可聚焦桌面客户端。Codex 桌面会话优先走官方会话链接。CLI 任务按日志文件或工作区绑定进程，再定位对应终端与 tmux / kitty 窗格。控制台显示四家适配状态、活跃会话数和回环 HTTP 地址，支持本地上报、移除和模拟任务。Claude 和 DeepSeek 桌宠可按需开启。
@@ -12,9 +12,10 @@
 
 ## 最近一轮更新
 
-**R010 / v0.3.0 · Antigravity 压缩结束与剩余额度 · 2026-12-08**
+**R011 / v0.3.0 本地修复 · Codex 额度与 Antigravity 任务状态 · 2026-12-08**
 
-- 显式 `/compact` 收到 `CHECKPOINT(DONE)` 后结束本轮并走 8 秒退场流程。普通任务的检查点可刷新上下文占比。
-- Antigravity 通过官方 `agy` 查询，Codex 通过本地 `rate_limits` 记录查询。额度条排在上下文条上方。关闭后可回收正在查询的 `agy` 子进程。
-- GNOME X11 验证三种显示模式、手动刷新、关闭停查、颜色和条目顺序，回放 `/compact` 验证完成与退场。前端构建、单测、空暂存检查、50 项 Rust 测试及 Clippy 通过。
-- 起点为 `715ff51`，交付标签为 `round/R010`。[当前交接](HANDOFF.md)
+- Codex 用较长的日志尾部查找账户额度。模型专属用量不覆盖账户值。
+- Linux Antigravity 桌面端的停止事件在下一轮日志轮询时撤下指定任务。子 agent 返回之前，父会话保持思考状态。
+- 53 项 Rust 测试、Clippy、前端构建和前端测试通过。本轮回放覆盖长日志后的 97% 剩余额度、停止后重开同一会话，以及多个子 agent 返回后的完成提示。
+- 本地 `.deb` 通过 APT 覆盖安装模拟及 X11 启动检查。
+- 起点为 `4f6ca08`，交付标签为 `round/R011`。[当前交接](HANDOFF.md)
