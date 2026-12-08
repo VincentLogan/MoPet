@@ -801,8 +801,17 @@ mod tests {
         *bad_end.last_mut().unwrap() ^= 1;
         file.write_all(&bad_end).unwrap();
         assert!(adapter.poll(t + 7600, |_| {}).is_empty());
+        let bad_modified = file.metadata().unwrap().modified().unwrap();
+        // The append-only handle cannot truncate the file on Windows.
+        drop(file);
+        let mut file = File::options().write(true).open(&path).unwrap();
         file.set_len(offset).unwrap();
+        file.seek(SeekFrom::Start(offset)).unwrap();
         file.write_all(&good_end).unwrap();
+        // Both frames have the same length, so make the rewrite observable to the adapter.
+        file.set_modified(bad_modified + std::time::Duration::from_secs(1))
+            .unwrap();
+        drop(file);
         let task = only_task(adapter.poll(t + 7600, |_| {}));
         assert_eq!(
             (task.state, task.duration_sec, task.context_pct),
@@ -817,7 +826,6 @@ mod tests {
         assert!(adapter.poll(t + 7800, |_| {}).is_empty());
 
         // A replacement inode and shorter byte stream both need a fresh decoder/cursor.
-        drop(file);
         let replacement = root.0.join("replacement.tmp");
         fs::write(
             &replacement,

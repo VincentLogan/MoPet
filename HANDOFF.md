@@ -137,4 +137,4 @@
 
 ### 发布后的 Windows CI 修复
 
-`v0.4.0` 的首次 GitHub Actions 运行中，Linux 通过，Windows 的四项工作区测试失败。Antigravity、Claude Code 和 DeepSeek 现在按路径是否有根来识别日志中的工作区，兼容 Windows 盘符、UNC 路径和 WSL 的 `/...` 路径。修复后的流水线从 `main` 运行。[首次失败的构建](https://github.com/VincentLogan/MoPet/actions/runs/48092718697)
+`v0.4.0` 的首次 GitHub Actions 运行中，Linux 通过，Windows 的四项工作区测试失败。Antigravity、Claude Code 和 DeepSeek 现在按路径是否有根来识别日志中的工作区，兼容 Windows 盘符、UNC 路径和 WSL 的 `/...` 路径。复跑还发现 DeepSeek 的损坏日志测试需要可截断的文件句柄。测试现在用可写句柄截断并重写同长度的日志帧。修复后的流水线从 `main` 运行。[首次失败的构建](https://github.com/VincentLogan/MoPet/actions/runs/48092718697)
