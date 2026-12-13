@@ -32,6 +32,8 @@ struct Rect {
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
+    fn CGEventCreate(source: Cf) -> Cf;
+    fn CGEventGetLocation(event: Cf) -> Point;
     fn CGWindowListCopyWindowInfo(options: u32, relative_to: u32) -> Cf;
     fn CGRectMakeWithDictionaryRepresentation(dictionary: Cf, rect: *mut Rect) -> bool;
     fn CGMainDisplayID() -> u32;
@@ -90,6 +92,17 @@ fn string(row: Cf, key: Cf) -> String {
 pub struct MacWindow {
     pub window: Window,
     bounds: Rect,
+}
+
+pub fn cursor_position() -> Option<(f64, f64)> {
+    // CoreGraphics uses global points with the primary display's top-left as origin.
+    let event = unsafe { CGEventCreate(ptr::null()) };
+    if event.is_null() {
+        return None;
+    }
+    let point = unsafe { CGEventGetLocation(event) };
+    unsafe { CFRelease(event) };
+    Some((point.x, point.y))
 }
 
 pub fn windows(on_screen: bool) -> Vec<MacWindow> {

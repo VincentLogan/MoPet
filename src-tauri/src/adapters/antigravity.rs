@@ -271,7 +271,10 @@ impl LogSession for Antigravity {
         self.last_context_window = explicit_window
             .filter(|&limit| limit > 0)
             .or(self.last_context_window);
-        if let Some(context) = context_usage(row, self.last_context_window) {
+        let window = self
+            .last_context_window
+            .or_else(|| self.model.as_deref().and_then(estimated_window));
+        if let Some(context) = context_usage(row, window) {
             task.context_pct = Some(context);
             self.last_context_pct = Some(context);
         }
@@ -349,17 +352,21 @@ impl LogSession for Antigravity {
         self.task.clone()
     }
 
-    fn task_at(&self, now: u64) -> Option<Task> {
-        let mut task = self.task()?;
-        if !self.awaiting_background_work() && task.state == TaskState::Work {
-            if let Some(time) = self
-                .pending_finish
-                .filter(|&time| now.saturating_sub(time) >= FINISH_SETTLE_MS)
-            {
-                self.clock.clone().advance(&mut task, TaskState::Grin, time);
-            }
+    fn tick(&mut self, now: u64) {
+        let Some(end) = self.pending_finish else {
+            return;
+        };
+        if now.saturating_sub(end) < FINISH_SETTLE_MS || self.awaiting_background_work() {
+            return;
         }
-        Some(task)
+        self.pending_finish = None;
+        if let Some(task) = self
+            .task
+            .as_mut()
+            .filter(|task| task.state == TaskState::Work)
+        {
+            self.clock.advance(task, TaskState::Grin, end);
+        }
     }
 
     fn awaiting_background_work(&self) -> bool {
@@ -489,6 +496,27 @@ fn context_number(row: &Value, keys: &[&str]) -> Option<u64> {
         .find_map(|data| keys.iter().find_map(|key| data[key].as_u64()))
 }
 
+// Only used when the client supplied no window size. Antigravity lists
+// Gemini 4 Neon separately at up to 512K: https://antigravity.google/docs/models/
+fn estimated_window(model: &str) -> Option<u64> {
+    let model = model.to_ascii_lowercase();
+    let has = |name| {
+        model
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|part| part == name)
+    };
+    if has("gemini") {
+        return Some(if has("neon") { 512_000 } else { 1_048_576 });
+    }
+    if has("claude") {
+        return Some(if has("1m") { 1_000_000 } else { 200_000 });
+    }
+    if has("codex") || model.contains("gpt-5") {
+        return Some(400_000);
+    }
+    has("gpt").then_some(128_000)
+}
+
 fn context_usage(row: &Value, window: Option<u64>) -> Option<u8> {
     if let Some(pct) = context_number(row, &["context_pct", "context_percent", "contextPercent"]) {
         return Some(pct.min(100) as u8);
@@ -604,6 +632,44 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn model_estimates_yield_to_reported_usage_and_reset_on_switch() {
+        let path = Path::new("/test/brain/demo/.system_generated/logs/transcript.jsonl");
+        let mut session = Antigravity::default();
+        let input = json!({"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Test"});
+        session.record(&input, path, 1000);
+        let mut response = json!({
+            "type":"PLANNER_RESPONSE", "status":"RUNNING", "model":"gemini-4-neon-xhigh",
+            "input_tokens":3397, "cache_read_tokens":121012, "output_tokens":538
+        });
+        session.record(&response, path, 2000);
+        assert_eq!(session.task().unwrap().context_pct, Some(24));
+        session.record(&input, path, 3000);
+        assert_eq!(session.task().unwrap().context_pct, Some(24));
+        response["maxContextTokens"] = json!(250000);
+        response["context_pct"] = json!(62);
+        session.record(&response, path, 4000);
+        assert_eq!(session.task().unwrap().context_pct, Some(62));
+        session.record(
+            &json!({"type":"PLANNER_RESPONSE","input_tokens":125000}),
+            path,
+            5000,
+        );
+        assert_eq!(session.task().unwrap().context_pct, Some(50));
+        session.record(
+            &json!({"type":"PLANNER_RESPONSE","model":"unlisted","input_tokens":125000}),
+            path,
+            6000,
+        );
+        assert_eq!(session.task().unwrap().context_pct, None);
+        assert_eq!(estimated_window("claude-opus-1M"), Some(1_000_000));
+        assert_eq!(estimated_window("claude-11m"), Some(200_000));
+        assert_eq!(estimated_window("gpt-5.1"), Some(400_000));
+        assert_eq!(estimated_window("codex-mini"), Some(400_000));
+        assert_eq!(estimated_window("gpt-4"), Some(128_000));
+        assert_eq!(estimated_window("unknown"), None);
+    }
+
+    #[test]
     fn plan_approval_context_and_background_messages_keep_the_round_active() {
         let path = Path::new("/test/brain/one/.system_generated/logs/transcript.jsonl");
         let mut session = Antigravity::default();
@@ -616,8 +682,9 @@ mod tests {
             path,
             3000,
         );
-        assert_eq!(session.task_at(4000).unwrap().state, TaskState::Wait);
-        assert_eq!(session.task_at(4000).unwrap().context_pct, Some(35));
+        session.tick(4000);
+        assert_eq!(session.task().unwrap().state, TaskState::Wait);
+        assert_eq!(session.task().unwrap().context_pct, Some(35));
         session.record(
             &json!({"type":"APPROVAL_RESPONSE","status":"DONE"}),
             path,
@@ -628,18 +695,22 @@ mod tests {
         session.record(&answer("Working in the background"), path, 7000);
         let notice = |message| json!({"type":"SYSTEM_MESSAGE","content":format!("[Message] timestamp=now sender={id} priority=1 content={message}")});
         session.record(&notice("Background command is still running"), path, 15_000);
-        assert_eq!(session.task_at(35_000).unwrap().state, TaskState::Work);
+        session.tick(35_000);
+        assert_eq!(session.task().unwrap().state, TaskState::Work);
         session.record(
             &notice("Background command finished with exit code 0"),
             path,
             40_000,
         );
         session.record(&json!({"type":"PLANNER_RESPONSE","status":"DONE","model":"Gemini","input_tokens":450,"tool_calls":[{"name":"read_file"}]}), path, 41_000);
-        assert_eq!(session.task_at(50_000).unwrap().state, TaskState::Work);
-        assert_eq!(session.task_at(50_000).unwrap().context_pct, Some(45));
+        session.tick(50_000);
+        assert_eq!(session.task().unwrap().state, TaskState::Work);
+        assert_eq!(session.task().unwrap().context_pct, Some(45));
         session.record(&answer("Complete"), path, 51_000);
-        assert_eq!(session.task_at(52_000).unwrap().state, TaskState::Work);
-        assert_eq!(session.task_at(55_000).unwrap().state, TaskState::Grin);
+        session.tick(52_000);
+        assert_eq!(session.task().unwrap().state, TaskState::Work);
+        session.tick(55_000);
+        assert_eq!(session.task().unwrap().state, TaskState::Grin);
         session.record(&input, path, 56_000);
         assert_eq!(session.task().unwrap().context_pct, Some(45));
         session.record(&json!({"type":"PLANNER_RESPONSE","status":"RUNNING","model":"Other model","input_tokens":500}), path, 57_000);
@@ -688,10 +759,8 @@ mod tests {
         assert_eq!(session.task().unwrap().state, TaskState::Work);
         assert!(!session.awaiting_background_work());
         session.record(&answer("Final answer"), path, 8000);
-        assert_eq!(
-            session.task_at(8000 + FINISH_SETTLE_MS).unwrap().state,
-            TaskState::Grin
-        );
+        session.tick(8000 + FINISH_SETTLE_MS);
+        assert_eq!(session.task().unwrap().state, TaskState::Grin);
         assert_eq!(session.task().unwrap().started_at, 1000);
 
         session.record(

@@ -41,9 +41,45 @@ pub fn hit_test(
     })
 }
 
+#[cfg(any(target_os = "macos", test))]
+pub fn pointer_pixels(point: (f64, f64), scale: f64) -> (i32, i32) {
+    (
+        (point.0 * scale).floor() as i32,
+        (point.1 * scale).floor() as i32,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logical_pointer_hits_the_same_rect_on_standard_and_retina_displays() {
+        let rects = [InputRect {
+            x: 10,
+            y: 5,
+            width: 20,
+            height: 10,
+        }];
+        for scale in [1.0, 2.0] {
+            let origin = pointer_pixels((-100.0, 24.0), scale);
+            let size = pointer_pixels((800.0, 600.0), scale);
+            let hits = |point| {
+                hit_test(
+                    &rects,
+                    (800, 600),
+                    origin,
+                    size,
+                    pointer_pixels(point, scale),
+                )
+            };
+            assert!(hits((-90.0, 29.0)));
+            assert!(hits((-70.01, 38.99)));
+            assert!(!hits((-90.01, 29.0)));
+            assert!(!hits((-70.0, 29.0)));
+            assert!(!hits((-90.0, 39.0)));
+        }
+    }
 
     #[test]
     fn scales_regions_outwards_and_clips_to_the_client() {

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{
     menu::{Menu, MenuItem},
-    tray::{MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, State, WebviewWindow,
 };
 use tauri_plugin_dialog::DialogExt;
@@ -583,6 +583,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             if matches!(
                 event,
                 TrayIconEvent::Click {
+                    button: MouseButton::Left,
                     button_state: MouseButtonState::Up,
                     ..
                 }

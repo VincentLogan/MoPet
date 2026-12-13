@@ -20,9 +20,7 @@ const MAX_HISTORY_MS: u64 = 24 * 60 * 60 * 1000;
 pub trait LogSession: Default {
     fn record(&mut self, row: &Value, file: &Path, modified: u64);
     fn task(&self) -> Option<Task>;
-    fn task_at(&self, _now: u64) -> Option<Task> {
-        self.task()
-    }
+    fn tick(&mut self, _now: u64) {}
     fn awaiting_background_work(&self) -> bool {
         false
     }
@@ -121,7 +119,8 @@ impl<S: LogSession> LogAdapter<S> {
                 self.status = LogStatus::Unavailable;
                 continue;
             }
-            if let Some(mut task) = entry.session.task_at(now) {
+            entry.session.tick(now);
+            if let Some(mut task) = entry.session.task() {
                 if cli {
                     task.source = "cli".into();
                 }
@@ -377,7 +376,7 @@ pub fn percent(used: u64, limit: u64) -> Option<u8> {
     (limit > 0).then(|| ((used.min(limit) as u128 * 100) / limit as u128) as u8)
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct RoundClock(u64);
 
 impl RoundClock {
@@ -1035,12 +1034,20 @@ mod tests {
             (TaskState::Grin, 1)
         );
 
+        assert_eq!(adapter.active_count(), 0);
+        line(
+            &mut file,
+            json!({"type":"GENERIC","status":"DONE","created_at":t+11500}),
+        );
+        assert!(adapter.poll(t + 11500, |_| {}).is_empty());
+        assert_eq!(adapter.active_count(), 0);
+        assert_eq!(adapter.published["ag:live"], completed);
         let mut manager = TaskManager::default();
         let config = Config::default();
         let skins = SkinLibrary::default();
         manager.apply(completed.clone(), &config, &skins);
         assert!(manager.dismiss("ag:live"));
-        assert!(adapter.poll(t + 11201, |_| {}).is_empty());
+        assert!(adapter.poll(t + 11501, |_| {}).is_empty());
         assert!(!manager.apply(completed, &config, &skins));
         line(
             &mut file,
