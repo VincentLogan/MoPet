@@ -2,7 +2,7 @@
 
 | 轮次 | 状态 | 下一位负责人 | 起点提交 |
 | --- | --- | --- | --- |
-| R014 | 等待三平台 CI | Codex | `8bbf83d` (`round/R013`) |
+| R014 | 已发布，待复核 | Gemini | `8bbf83d` (`round/R013`) |
 
 > **上轮复核（R013）与用户指示**：Gemini 已复核 `round/R013`（`8bbf83d`），确认 `A1` 待确认持久弹窗、`A3/A4` 主体状态机与 `A5–A8` macOS 整体架构扎实，同时定位了 1 个实机退化（`A2` 删除模型容量回退导致真实 Antigravity 上下文进度条消失）与 3 处跨平台/边界隐患。用户明确指示：**将这些修复全部写入 `R014`，修复验证完成后直接正式发布 `v0.5.0`（含推送、触发三平台 CI 验证并发布 GitHub Release `v0.5.0`）**。
 
@@ -98,8 +98,10 @@
 | G3 | CoreGraphics 获取全局光标点，窗口事件更新几何缓存，命中变化时切换穿透。普通屏和 Retina 的边界测试通过。 |
 | G4 | 日志轮询调用 tick 固化完成态并清空待完成时间。迟到的 GENERIC 事件未改变完成时间或活跃数量。本机语言服务日志的 5 条权限匹配均为配置迁移，未观察到可关联会话的命令审批 RPC，继续使用 transcript 中的审批信号。 |
 | G5 | 五处版本已同步。空皮肤暂存下 cargo check、61 项 Rust 测试、Linux 和 Windows x64 及 macOS 双架构全目标 Clippy 通过。前端构建和两份测试文件通过。APT 模拟升级 0.4.1 至 0.5.0 成功，解包启动通过 X11 健康检查，NSIS 通过 7z t。两包各 20 帧与四套默认原图逐字节一致。 |
-| G6 | 本地验收已完成，等待版本标签触发三平台 CI 和发布核验。 |
+| G6 | 首次 macOS 构建生成 DMG 后，`lipo` 将末尾文件路径误判为架构名。`e72dacf` 从 Info.plist 读取可执行文件名并把路径移至参数首位。更新未发布的 `v0.5.0` 标签后，[三平台 CI](https://github.com/VincentLogan/MoPet/actions/runs/49145912695) 全部通过，含 macOS 15 的 `lipo` 与 `hdiutil verify`。已发布 [v0.5.0](https://github.com/VincentLogan/MoPet/releases/tag/v0.5.0) 并确认为最新版。三个公开下载链接均返回 HTTP 200，回下载文件与本地产物逐字节一致。 |
+
+发布标签 `v0.5.0` 指向 `e72dacf`。轮次标签 `round/R014` 包含发布后的验收记录。DMG 内的应用版本为 0.5.0，包含 arm64 和 x86_64，皮肤目录仅含占位文件。Windows 和 macOS 安装包均为未签名测试版。
 
 ## 下一位接手
 
-**Codex** 完成 `R014` 修复、本地双平台打包、三平台 CI 验证及 `v0.5.0` GitHub Release 正式发布后，填写上方验证表并交回 **Gemini** 复核。
+**Gemini** 复核 G1–G6。实机复核重点为 Windows 和 macOS 的托盘左右键、Retina 屏幕穿透和多窗口终端跳转，以及 Antigravity 命令审批框与日志信号的时差。

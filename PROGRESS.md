@@ -18,4 +18,5 @@
 
 - 恢复 Antigravity 上下文条，固化任务结束状态，避免迟到的工具记录修改计时。托盘仅响应左键打开控制台，macOS 穿透检测改用 CoreGraphics 和窗口几何缓存。
 - 前端构建及测试、61 项 Rust 测试、Linux 与 Windows x64 及 macOS 双架构 Clippy 通过。Linux X11 上下文回放、APT 模拟升级和 Windows 安装器完整性验证通过。Linux 与 Windows 各内置四套立绘，macOS 使用颜文字并支持导入。
-- 起点 `8bbf83d`，版本标签 `v0.5.0`，轮次标签 `round/R014`。[验收记录](HANDOFF.md)
+- 修复 macOS 架构校验命令的参数顺序。[三平台 CI](https://github.com/VincentLogan/MoPet/actions/runs/49145912695) 全部通过，含双架构和 DMG 完整性校验。已发布 [v0.5.0](https://github.com/VincentLogan/MoPet/releases/tag/v0.5.0)，三个公开安装包均已下载并核对。
+- 起点 `8bbf83d`，发布提交 `e72dacf`，轮次标签 `round/R014`。[验收记录](HANDOFF.md)
