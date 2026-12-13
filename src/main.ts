@@ -19,6 +19,7 @@ type Popover = {
   signature?: string;
   quotaSignature?: string;
   completion?: Task;
+  waiting?: Task;
 };
 type PetView = {
   element: HTMLDivElement;
@@ -65,6 +66,7 @@ let celebrations = new Map<string, number>();
 let petSize = 0;
 let snapshot: AppSnapshot | undefined;
 let active: Popover | undefined;
+const acknowledgedWaits = new Map<string, Task>();
 let countdown: Animation | undefined;
 let pendingPosition: DockPosition | undefined;
 let drag: Drag | undefined;
@@ -315,7 +317,7 @@ function setSkin(view: PetView, skin: Skin | undefined) {
   });
 }
 
-function sameRound(first: Task | null, second: Task | null) {
+function sameRound(first: Task | null | undefined, second: Task | null | undefined) {
   return first?.taskId === second?.taskId && first?.startedAt === second?.startedAt;
 }
 
@@ -508,6 +510,7 @@ function poke(view: PetView) {
     }
   }
 
+  acknowledgeWait();
   if (active?.petId !== view.pet.id) {
     openPopover(view, 'info');
   } else if (active.stage === 'info') {
@@ -515,6 +518,17 @@ function poke(view: PetView) {
   } else {
     closePopover();
   }
+}
+
+function acknowledgeWait() {
+  const waiting = active?.waiting;
+  if (waiting) acknowledgedWaits.set(waiting.taskId, waiting);
+}
+
+function dismissPopover() {
+  acknowledgeWait();
+  closePopover();
+  showWaitingNotice();
 }
 
 function closePopover() {
@@ -593,7 +607,7 @@ function infoCard(view: PetView, showTimer: boolean, quotas: [string, QuotaWindo
   dismiss.type = 'button';
   dismiss.setAttribute('aria-label', '关闭');
   dismiss.addEventListener('click', () => {
-    closePopover();
+    dismissPopover();
     if (task?.state === 'grin') retireFinished(view, task);
   });
   right.append(element('span', `state-tag ${state}`, states[state]), dismiss);
@@ -666,7 +680,12 @@ function renderPopover() {
     closePopover();
     return;
   }
+  if (active.waiting && (task?.state !== 'wait' || !sameRound(task, active.waiting))) {
+    closePopover();
+    return;
+  }
   active.completion = task?.state === 'grin' ? task : undefined;
+  active.waiting = task?.state === 'wait' ? task : undefined;
   const deadline = active.completion ? view.pet.completionDeadline : null;
   const signature = JSON.stringify([active.stage, view.pet.task, deadline, behavior.showTimer, behavior.autoHideSec]);
   const quotaNote = quotas.length ? quota?.note ?? undefined : undefined;
@@ -682,7 +701,8 @@ function renderPopover() {
     popover.hidden = false;
     applyAccent(popover, view.pet.agentId);
     popover.replaceChildren(card);
-    if (deadline != null) startCountdown(line, COMPLETION_CLOSE_MS, Math.max(0, Date.now() + COMPLETION_CLOSE_MS - deadline));
+    if (active.waiting) startCountdown(line, 0);
+    else if (deadline != null) startCountdown(line, COMPLETION_CLOSE_MS, Math.max(0, Date.now() + COMPLETION_CLOSE_MS - deadline));
     else startCountdown(line, (behavior.autoHideSec ?? 0) * 1000);
   } else if (quotaSignature !== active.quotaSignature) {
     const card = popover.querySelector<HTMLElement>('.info-card');
@@ -707,7 +727,7 @@ async function focusPet(view: PetView) {
       task ? 'focus_task' : 'focus_agent', task ? { taskId: task.taskId } : { agentId: view.pet.agentId },
     );
     if (!completed && (result.focused || result.launched) && active === opening) {
-      closePopover();
+      dismissPopover();
     }
     if (!result.focused) feedbackMessage(result.message);
   } catch (error) {
@@ -716,6 +736,20 @@ async function focusPet(view: PetView) {
     focusPending = false;
     if (completed) retireFinished(view, completed);
   }
+}
+
+function showWaitingNotice() {
+  if (active?.waiting) return true;
+  if (!snapshot || snapshot.suppressPets || drag?.mode) return false;
+  const { notifyWait, doNotDisturb } = snapshot.config.behavior;
+  if (!notifyWait || doNotDisturb) return false;
+  const next = snapshot.pets.find(({ task }) => task?.state === 'wait'
+    && !sameRound(acknowledgedWaits.get(task.taskId), task));
+  const view = next && pets.get(next.id);
+  if (!view || view.retiring) return false;
+  openPopover(view, 'info');
+  playChime(390);
+  return true;
 }
 
 function retireFinished(view: PetView, task: Task) {
@@ -758,6 +792,11 @@ function applySnapshot(updated: AppSnapshot) {
   const now = performance.now();
   const wallNow = Date.now();
   const previousTasks = new Map(previous?.tasks.map((task) => [task.taskId, task]));
+  const waitingIds = new Set(updated.tasks.filter((task) => task.state === 'wait'
+    && sameRound(acknowledgedWaits.get(task.taskId), task)).map((task) => task.taskId));
+  for (const key of acknowledgedWaits.keys()) {
+    if (!waitingIds.has(key)) acknowledgedWaits.delete(key);
+  }
   const nextCelebrations = new Map<string, number>();
   for (const task of updated.tasks) {
     const start = completionStart(task, previousTasks.get(task.taskId), celebrations.get(task.taskId), now, wallNow);
@@ -788,23 +827,22 @@ function applySnapshot(updated: AppSnapshot) {
   }
   placeDock();
 
-  if (previous && !updated.suppressPets && !config.behavior.doNotDisturb && !drag?.mode) {
+  renderPopover();
+  if (!showWaitingNotice() && previous && !updated.suppressPets && !config.behavior.doNotDisturb && !drag?.mode) {
     const notification = updated.pets.filter((pet) => {
       const task = pet.task;
       if (!task) return false;
       const previous = previousTasks.get(task.taskId);
       if (previous?.state === task.state && sameRound(previous, task)) return false;
-      return (task.state === 'grin' && config.behavior.notifyComplete)
-        || (task.state === 'wait' && config.behavior.notifyWait);
+      return task.state === 'grin' && config.behavior.notifyComplete;
     }).sort((a, b) => b.task!.updatedAt - a.task!.updatedAt)[0];
     if (notification) {
       const view = pets.get(notification.id);
       if (view) openPopover(view, 'info');
-      playChime(notification.task?.state === 'wait' ? 390 : 760);
+      playChime(760);
     }
   }
 
-  renderPopover();
   queueInputRegions();
 }
 
@@ -822,7 +860,7 @@ window.addEventListener('resize', () => {
 document.addEventListener('visibilitychange', refreshPetMotion);
 reduceMotion.addEventListener('change', refreshPetMotion);
 window.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') closePopover();
+  if (event.key === 'Escape') dismissPopover();
 });
 window.setInterval(() => {
   if (!active || active.stage !== 'info') return;

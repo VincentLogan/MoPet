@@ -63,6 +63,7 @@ fn binary(home: &Path) -> Option<PathBuf> {
             home.join(".local/opt/antigravity/agy"),
             PathBuf::from("/usr/local/bin/agy"),
         ])
+        .chain(cfg!(target_os = "macos").then(|| PathBuf::from("/opt/homebrew/bin/agy")))
         .find(|file| {
             #[cfg(unix)]
             {

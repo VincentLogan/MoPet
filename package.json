@@ -11,6 +11,7 @@
     "package:deb": "npm run stage:skins && tauri build --bundles deb",
     "package:linux": "npm run stage:skins && tauri build --bundles deb,appimage",
     "package:win": "npm run stage:skins -- --allow-missing && tauri build --bundles nsis",
+    "package:mac": "npm run stage:skins -- --allow-missing && tauri build --bundles app,dmg",
     "tauri": "tauri"
   },
   "dependencies": {

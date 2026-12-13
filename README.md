@@ -2,11 +2,12 @@
 
 <img src="src-tauri/icons/128x128.png" width="96" height="96" alt="MoPet 图标">
 
-MoPet 是一款支持 Linux X11 和 Windows 的桌宠。它把 AI 编程助手的思考、待确认和任务完成状态显示在屏幕边缘。做自己的事时可以随时看一眼，要接手时可以从桌宠卡片切回对应的应用或终端。
+MoPet 是一款显示 AI 编程助手状态的桌宠。它把思考、待确认和任务完成状态显示在屏幕边缘。做自己的事时可以随时看一眼，要接手时可以从桌宠卡片切回对应的应用或终端。
 
 - 支持 Antigravity 桌面端和 CLI、Codex 桌面端和 CLI、Claude Code、DeepSeek Harness。
 - 支持四边停靠、开机自启和自定义皮肤。单宠拖拽换位可关闭，新分身按加入顺序出现在队尾。
 - 任务完成后提示显示 8 秒，随后收起并释放桌宠位置。点击正文也可立即收起，并尝试回到对应会话。
+- Antigravity 请求确认或提交待审批的计划时，会自动弹出待确认卡。卡片保留到手动关闭、跳转成功或任务恢复。
 - Antigravity 手动暂停或取消时，桌宠结束本轮并回到待机。
 - Antigravity 的 `/compact` 结束后，桌宠会显示完成提示。Antigravity 和 Codex 的信息卡支持显示剩余额度。
 
@@ -30,6 +31,12 @@ Linux 安装包适用于 **Ubuntu 24.04 的 64 位 Intel / AMD 机器**，桌宠
 ### Windows
 
 下载并双击 [MoPet v0.4.1 Windows x64 安装器](https://github.com/VincentLogan/MoPet/releases/download/v0.4.1/MoPet_0.4.1_x64-setup.exe)，安装完成后从开始菜单运行 MoPet。安装器为 Windows 10/11 未签名测试版，按当前用户安装。设置和导入的皮肤默认存放于 `%APPDATA%\mopet\`。
+
+### macOS
+
+源码包含 macOS 12 及更新版本的适配和 Universal 安装包构建任务，目标覆盖 Apple Silicon 和 Intel。原生桌面交互及安装包仍待验收。取得测试 DMG 后，将 `MoPet.app` 拖入「应用程序」。启动后从菜单栏图标打开总控制台。设置和导入的皮肤位于 `~/Library/Application Support/mopet/`。
+
+多窗口终端跳转需要读取窗口标题并提升指定窗口，请在「系统设置 → 隐私与安全性」查看屏幕录制、辅助功能和自动化权限。桌面客户端按应用切换，Codex 可使用会话链接。打开「开机自启」后，MoPet 在下次登录时启动。[Apple 窗口标题权限说明](https://developer.apple.com/videos/play/wwdc2019/701/)
 
 ## 开始使用
 
@@ -65,7 +72,14 @@ npm ci
 npm run tauri dev
 ```
 
-Linux 使用 `npm run package:deb`，Windows 使用 `npm run package:win`。产物分别位于 `src-tauri/target/release/bundle/deb/` 和 `src-tauri/target/release/bundle/nsis/`。工作区的 `assets/` 备齐四套 `default` 皮肤时会随安装包附带立绘。干净源码可直接运行开发版或构建使用内置颜文字的 Windows 安装包。
+Linux 使用 `npm run package:deb`，Windows 使用 `npm run package:win`。产物分别位于 `src-tauri/target/release/bundle/deb/` 和 `src-tauri/target/release/bundle/nsis/`。在 Mac 上可用下方命令构建 Universal DMG，产物位于 `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`，本地测试包没有 Developer ID 签名或公证。
+
+```bash
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+npm run package:mac -- --target universal-apple-darwin -- --locked
+```
+
+工作区的 `assets/` 备齐四套 `default` 皮肤时会随安装包附带立绘。干净源码可直接运行开发版，也可构建使用内置颜文字的 Windows 或 macOS 安装包。[Tauri macOS 签名说明](https://v2.tauri.app/distribute/sign/macos/)
 
 ## 致谢与许可
 

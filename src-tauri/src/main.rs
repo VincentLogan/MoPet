@@ -34,8 +34,8 @@ use platform::{FocusResult, PlatformOps, WindowHint};
 use skins::{Skin, SkinLibrary};
 use state::{Pet, Task, TaskManager};
 
-#[cfg(target_os = "linux")]
-use platform::linux_instance as instance;
+#[cfg(unix)]
+use platform::unix_instance as instance;
 #[cfg(target_os = "windows")]
 use platform::windows_instance as instance;
 
@@ -46,10 +46,11 @@ struct AppState {
     bundled_skins: Option<PathBuf>,
     dev_assets: Option<PathBuf>,
     platform: Box<dyn PlatformOps>,
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     instance_cleanup: Mutex<Option<instance::InstanceCleanup>>,
     #[cfg(target_os = "windows")]
     overlay_input: std::sync::Arc<platform::windows_overlay::OverlayInput>,
+    #[cfg(target_os = "macos")]
+    overlay_input: std::sync::Arc<platform::macos_overlay::OverlayInput>,
     runtime: Mutex<Runtime>,
     quota_poller: quota::Poller,
 }
@@ -151,7 +152,11 @@ fn allow_skin_files(app: &AppHandle, skins: &SkinLibrary) -> Result<(), String> 
 #[tauri::command]
 fn get_snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
     let autostart = state.platform.autostart_enabled();
-    Ok(state.runtime.lock().map_err(string_error)?.snapshot(autostart))
+    Ok(state
+        .runtime
+        .lock()
+        .map_err(string_error)?
+        .snapshot(autostart))
 }
 
 fn merge_patch(target: &mut Value, patch: Value) {
@@ -271,7 +276,7 @@ fn reset_quotes(
     )
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct InputRect {
     x: i32,
     y: i32,
@@ -325,7 +330,7 @@ fn set_input_regions(
     }
     #[cfg(target_os = "linux")]
     return apply_input_regions(&window, &regions, viewport_width, viewport_height);
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
         window.state::<AppState>().overlay_input.set_regions(
             regions,
@@ -334,10 +339,6 @@ fn set_input_regions(
         );
         Ok(())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    return window
-        .set_ignore_cursor_events(regions.is_empty())
-        .map_err(string_error);
 }
 
 #[tauri::command]
@@ -551,7 +552,9 @@ fn configure_overlay(overlay: &WebviewWindow) -> Result<(), Box<dyn std::error::
         overlay,
         overlay.state::<AppState>().overlay_input.clone(),
     )?;
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    platform::macos_overlay::configure(overlay, overlay.state::<AppState>().overlay_input.clone())?;
+    #[cfg(target_os = "linux")]
     overlay.show()?;
     Ok(())
 }
@@ -645,11 +648,7 @@ fn start_adapters(app: AppHandle) {
     });
     start_log_adapter(
         app.clone(),
-        LogAdapter::<codex::Codex>::new(
-            codex::session_root(&home),
-            codex::locate,
-            now,
-        ),
+        LogAdapter::<codex::Codex>::new(codex::session_root(&home), codex::locate, now),
         |status| &mut status.codex,
     );
     start_log_adapter(
@@ -673,10 +672,8 @@ fn start_log_adapter<S: LogSession + Send + 'static>(
         let events = adapter.poll(state::now_ms(), |tasks| {
             #[cfg(target_os = "linux")]
             platform::process::bind_cli(tasks);
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
             platform::bind_cli(tasks);
-            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-            let _ = tasks;
         });
         let status = SourceStatus {
             status: adapter.status,
@@ -711,7 +708,7 @@ fn start_maintenance(app: AppHandle) {
         let hide_fullscreen = runtime.config.dock.hide_fullscreen;
         drop(runtime);
         let suppress = hide_fullscreen && state.platform.fullscreen_active();
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         state.overlay_input.suppress(suppress);
         let Ok(mut runtime) = state.runtime.lock() else {
             break;
@@ -725,7 +722,6 @@ fn start_maintenance(app: AppHandle) {
 }
 
 fn main() {
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let instance_guard = {
         let data_dir = config::data_dir().expect("无法定位 MoPet 配置目录");
         match instance::acquire_or_signal(&data_dir) {
@@ -772,11 +768,7 @@ fn main() {
         ])
         .setup(move |app| {
             let data_dir = config::data_dir()?;
-            let bundled_skins = app
-                .path()
-                .resource_dir()
-                .ok()
-                .map(|dir| dir.join("skins"));
+            let bundled_skins = app.path().resource_dir().ok().map(|dir| dir.join("skins"));
             let dev_assets = cfg!(debug_assertions)
                 .then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets"));
             let config = Config::load(&data_dir.join("config.json"))?;
@@ -789,7 +781,6 @@ fn main() {
                 dev_assets.as_deref(),
             );
             allow_skin_files(app.handle(), &skins)?;
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
             let instance_cleanup = instance_guard.map(|guard| {
                 let wake_handle = app.handle().clone();
                 guard.spawn_wake_listener(move || {
@@ -805,9 +796,8 @@ fn main() {
                 dev_assets,
                 platform: platform::current(),
                 quota_poller,
-                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 instance_cleanup: Mutex::new(instance_cleanup),
-                #[cfg(target_os = "windows")]
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
                 overlay_input: Default::default(),
                 runtime: Mutex::new(Runtime {
                     config,
@@ -819,6 +809,8 @@ fn main() {
                     quotas,
                 }),
             });
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             setup_tray(app.handle())?;
             if let Some(console) = app.get_webview_window("console") {
                 let settings = console.clone();
@@ -840,7 +832,6 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("MoPet 无法启动")
         .run(|app_handle, event| {
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app_handle.try_state::<AppState>() {
                     if let Ok(mut cleanup) = state.instance_cleanup.lock() {
@@ -848,7 +839,9 @@ fn main() {
                     }
                 }
             }
-            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-            let _ = (app_handle, event);
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                let _ = open_console(app_handle.clone());
+            }
         });
 }

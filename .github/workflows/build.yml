@@ -49,3 +49,29 @@ jobs:
           name: MoPet-Windows-x64-NSIS
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node --test
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: npm run package:mac -- --target universal-apple-darwin -- --locked
+      - name: Verify the universal binary and disk image
+        run: |
+          bundle=src-tauri/target/universal-apple-darwin/release/bundle
+          lipo -verify_arch arm64 x86_64 "$bundle/macos/MoPet.app/Contents/MacOS/mopet"
+          hdiutil verify "$bundle"/dmg/*.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MoPet-macOS-Universal-DMG
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error

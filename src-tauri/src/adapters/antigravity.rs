@@ -17,6 +17,7 @@ use crate::{
 };
 
 const WORK_IDLE_MS: u64 = 180_000;
+const FINISH_SETTLE_MS: u64 = 3_200;
 
 #[derive(Default)]
 pub struct Antigravity {
@@ -24,7 +25,11 @@ pub struct Antigravity {
     clock: RoundClock,
     compact_round: bool,
     last_context_window: Option<u64>,
+    last_context_pct: Option<u8>,
+    model: Option<String>,
     subagents: HashSet<String>,
+    background_tasks: HashSet<String>,
+    pending_finish: Option<u64>,
 }
 
 pub fn adapter(home: &Path, now: u64) -> LogAdapter<Antigravity> {
@@ -61,6 +66,15 @@ pub fn adapter(home: &Path, now: u64) -> LogAdapter<Antigravity> {
                     .filter(|path| !path.is_empty())
                     .map(|path| PathBuf::from(path).join("Antigravity/logs/language_server.log"))
                     .collect();
+            }
+            if cfg!(target_os = "macos") {
+                return ["Antigravity", "Antigravity IDE"]
+                    .map(|client| {
+                        home.join("Library/Application Support")
+                            .join(client)
+                            .join("logs/language_server.log")
+                    })
+                    .into();
             }
             cfg!(target_os = "linux")
                 .then(|| {
@@ -114,6 +128,8 @@ impl LogSession for Antigravity {
                 self.clock.reset();
                 self.compact_round = false;
                 self.subagents.clear();
+                self.background_tasks.clear();
+                self.pending_finish = None;
             }
             return;
         }
@@ -136,7 +152,9 @@ impl LogSession for Antigravity {
             else {
                 return;
             };
+            self.pending_finish = None;
             self.subagents.clear();
+            self.background_tasks.clear();
             let request = tag(content, "USER_REQUEST")
                 .unwrap_or_else(|| content.split('<').next().unwrap_or_default());
             self.compact_round = request
@@ -184,7 +202,7 @@ impl LogSession for Antigravity {
                 project_name: project.unwrap_or_else(|| "Antigravity".into()),
                 started_at: time,
                 duration_sec: 0,
-                context_pct: None,
+                context_pct: self.last_context_pct,
                 updated_at: time,
                 window_hint: Some(WindowHint {
                     workspace_path: workspace.map(str::to_owned),
@@ -204,23 +222,60 @@ impl LogSession for Antigravity {
                 content.contains("All your subagents and background tasks have been stopped")
             }) {
                 self.subagents.clear();
+                self.background_tasks.clear();
             }
-            for sender in subagent_senders(row) {
-                self.subagents.remove(sender);
+            let mut background_ended = false;
+            for (sender, message) in system_messages(row) {
+                background_ended |= self.subagents.remove(sender);
+                if background_finished(message) {
+                    background_ended |= self.background_tasks.remove(sender);
+                }
+            }
+            if background_ended && self.background_tasks.is_empty() && self.subagents.is_empty() {
+                self.pending_finish = self.pending_finish.map(|end| end.max(time));
+            }
+            if task.state == TaskState::Wait && confirmation_resolved(row) {
+                self.clock.advance(task, TaskState::Work, time);
             }
             return;
+        }
+        if kind == "GENERIC" && status == "RUNNING" {
+            if let Some(id) = background_task_id(row) {
+                self.background_tasks.insert(id.to_owned());
+            }
         }
         if kind == "GENERIC" && status == "DONE" {
             if let Some(id) = created_subagent(row) {
                 self.subagents.insert(id);
             }
         }
+        if let Some(model) = row["model"].as_str().filter(|model| !model.is_empty()) {
+            if self.model.as_deref() != Some(model) {
+                if self.model.is_some() {
+                    self.last_context_window = None;
+                    self.last_context_pct = None;
+                    task.context_pct = None;
+                }
+                self.model = Some(model.to_owned());
+            }
+        }
+        let explicit_window = context_number(
+            row,
+            &[
+                "context_window",
+                "max_context_tokens",
+                "contextWindow",
+                "maxContextTokens",
+            ],
+        );
+        self.last_context_window = explicit_window
+            .filter(|&limit| limit > 0)
+            .or(self.last_context_window);
+        if let Some(context) = context_usage(row, self.last_context_window) {
+            task.context_pct = Some(context);
+            self.last_context_pct = Some(context);
+        }
         if kind == "CHECKPOINT" {
-            update_context(
-                task,
-                row,
-                row["context_window"].as_u64().or(self.last_context_window),
-            );
             if self.compact_round && status.eq_ignore_ascii_case("DONE") {
                 self.clock.advance(task, TaskState::Grin, time);
                 self.compact_round = false;
@@ -232,63 +287,61 @@ impl LogSession for Antigravity {
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let asks = tools.iter().any(|call| {
+            let name = call["name"]
+                .as_str()
+                .or_else(|| call["function"]["name"].as_str());
             matches!(
-                call["name"]
-                    .as_str()
-                    .or_else(|| call["function"]["name"].as_str()),
-                Some("ask_question" | "request_user_input" | "request_approval")
-            )
+                name,
+                Some(
+                    "ask_question"
+                        | "ask_user_question"
+                        | "request_user_input"
+                        | "request_approval"
+                        | "exit_plan_mode"
+                )
+            ) || name == Some("notify_user")
+                && ["BlockedOnUser", "blocked_on_user", "blockedOnUser"]
+                    .iter()
+                    .any(|key| call["args"][key].as_bool() == Some(true))
         });
-        let waiting = matches!(
-            status,
-            "WAITING"
-                | "WAITING_FOR_USER"
-                | "WAITING_FOR_APPROVAL"
-                | "PENDING_APPROVAL"
-                | "REQUIRES_ACTION"
-        ) || matches!(kind, "USER_FEEDBACK_REQUEST" | "APPROVAL_REQUEST")
+        let waiting = waiting_status(status)
+            || waiting_status(record["status"].as_str().unwrap_or_default())
+            || matches!(
+                kind,
+                "USER_FEEDBACK_REQUEST" | "APPROVAL_REQUEST" | "PERMISSION_REQUEST"
+            )
             || row["waiting_for_feedback"].as_bool() == Some(true)
             || row["pending_review"].as_bool() == Some(true)
-            || asks;
-        let next = if waiting {
-            Some(TaskState::Wait)
-        } else if self.subagents.is_empty()
-            && ((kind == "PLANNER_RESPONSE"
+            || asks
+            || kind == "GENERIC" && confirmation_requested(row);
+        let answered = confirmation_resolved(row);
+        if waiting {
+            self.pending_finish = None;
+            self.clock.advance(task, TaskState::Wait, time);
+        } else if answered {
+            self.clock.advance(task, TaskState::Work, time);
+        } else if task.state != TaskState::Wait || kind == "PLANNER_RESPONSE" {
+            if task.state == TaskState::Wait {
+                self.clock.advance(task, TaskState::Work, time);
+            }
+            if (kind == "PLANNER_RESPONSE"
                 && tools.is_empty()
                 && status == "DONE"
                 && row["content"]
                     .as_str()
                     .is_some_and(|content| !content.trim().is_empty()))
-                || kind == "ERROR_MESSAGE")
-        {
-            Some(TaskState::Grin)
-        } else if matches!(kind, "PLANNER_RESPONSE" | "TOOL_RESULT" | "TOOL_RESPONSE")
-            || (kind == "GENERIC" && task.state == TaskState::Work)
-        {
-            Some(TaskState::Work)
-        } else {
-            None
-        };
-        if kind == "PLANNER_RESPONSE" {
-            let window = row["context_window"].as_u64().or_else(|| {
-                let model = row["model"].as_str()?.to_lowercase();
-                if model.contains("gemini") {
-                    Some(1_048_576)
-                } else if model.contains("claude") {
-                    Some(200_000)
-                } else if model.contains("gpt") {
-                    Some(128_000)
-                } else {
-                    None
+                || kind == "ERROR_MESSAGE"
+            {
+                self.pending_finish = Some(time);
+            } else if matches!(
+                kind,
+                "PLANNER_RESPONSE" | "TOOL_RESULT" | "TOOL_RESPONSE" | "GENERIC"
+            ) {
+                if kind != "GENERIC" || status == "RUNNING" {
+                    self.pending_finish = None;
                 }
-            });
-            if window.is_some() {
-                self.last_context_window = window;
+                self.clock.advance(task, TaskState::Work, time);
             }
-            update_context(task, row, window.or(self.last_context_window));
-        }
-        if let Some(next) = next {
-            self.clock.advance(task, next, time);
         }
     }
 
@@ -296,8 +349,21 @@ impl LogSession for Antigravity {
         self.task.clone()
     }
 
+    fn task_at(&self, now: u64) -> Option<Task> {
+        let mut task = self.task()?;
+        if !self.awaiting_background_work() && task.state == TaskState::Work {
+            if let Some(time) = self
+                .pending_finish
+                .filter(|&time| now.saturating_sub(time) >= FINISH_SETTLE_MS)
+            {
+                self.clock.clone().advance(&mut task, TaskState::Grin, time);
+            }
+        }
+        Some(task)
+    }
+
     fn awaiting_background_work(&self) -> bool {
-        !self.subagents.is_empty()
+        !self.subagents.is_empty() || !self.background_tasks.is_empty()
     }
 }
 
@@ -315,26 +381,137 @@ fn created_subagent(row: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn subagent_senders(row: &Value) -> impl Iterator<Item = &str> {
+fn system_messages(row: &Value) -> impl Iterator<Item = (&str, &str)> {
     row["content"]
         .as_str()
         .unwrap_or_default()
         .lines()
         .filter_map(|line| {
-            let header = line.strip_prefix("[Message] ")?.split_once(" content=")?.0;
-            header
+            let (header, message) = line.strip_prefix("[Message] ")?.split_once(" content=")?;
+            let sender = header
                 .split_whitespace()
-                .find_map(|field| field.strip_prefix("sender="))
+                .find_map(|field| field.strip_prefix("sender="))?;
+            Some((sender, message))
         })
 }
 
-fn update_context(task: &mut Task, row: &Value, window: Option<u64>) {
-    if let Some((used, limit)) = row["input_tokens"].as_u64().zip(window) {
-        task.context_pct = percent(
-            used.saturating_add(row["cache_read_tokens"].as_u64().unwrap_or(0)),
-            limit,
-        );
+fn background_task_id(row: &Value) -> Option<&str> {
+    row["content"].as_str()?.lines().find_map(|line| {
+        let id = line
+            .trim()
+            .strip_prefix("Tool is running as a background task with task id: ")?
+            .trim();
+        let (cascade, task) = id.split_once("/task-")?;
+        (cancellation::is_id(cascade) && task.parse::<u64>().is_ok()).then_some(id)
+    })
+}
+
+fn background_finished(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    !message.contains("still running")
+        && [
+            "finished",
+            "completed",
+            "exit code",
+            "exited",
+            "triggered",
+            "cancelled",
+            "canceled",
+            "terminated",
+        ]
+        .iter()
+        .any(|word| message.contains(word))
+}
+
+fn waiting_status(status: &str) -> bool {
+    let status = status.trim().to_ascii_uppercase();
+    matches!(
+        status
+            .strip_prefix("CASCADE_RUN_STATUS_")
+            .unwrap_or(&status),
+        "WAITING"
+            | "WAITING_FOR_USER"
+            | "WAITING_FOR_APPROVAL"
+            | "WAITING_FOR_USER_INPUT"
+            | "PENDING_APPROVAL"
+            | "REQUIRES_ACTION"
+            | "BLOCKED_ON_USER"
+    )
+}
+
+fn confirmation_requested(row: &Value) -> bool {
+    row["content"]
+        .as_str()
+        .unwrap_or_default()
+        .lines()
+        .take_while(|line| !line.starts_with("Command output:"))
+        .any(|line| {
+            let line = line.trim().to_ascii_lowercase();
+            [
+                "approval required",
+                "waiting for user approval",
+                "tool execution requires user approval",
+                "this command requires user approval",
+                "waiting for the user to approve the plan",
+            ]
+            .iter()
+            .any(|prefix| line.starts_with(prefix))
+        })
+}
+
+fn confirmation_resolved(row: &Value) -> bool {
+    matches!(
+        row["type"].as_str(),
+        Some(
+            "USER_FEEDBACK_RESPONSE"
+                | "APPROVAL_RESPONSE"
+                | "PERMISSION_RESPONSE"
+                | "APPROVAL_RESOLVED"
+        )
+    ) || system_messages(row).any(|(sender, message)| {
+        sender == "system" && {
+            let message = message.to_ascii_lowercase();
+            [
+                "the user approved",
+                "the user has approved",
+                "the user rejected",
+                "the user has rejected",
+            ]
+            .iter()
+            .any(|prefix| message.starts_with(prefix))
+        }
+    })
+}
+
+fn context_number(row: &Value, keys: &[&str]) -> Option<u64> {
+    [row, &row["usage"], &row["context"]]
+        .into_iter()
+        .find_map(|data| keys.iter().find_map(|key| data[key].as_u64()))
+}
+
+fn context_usage(row: &Value, window: Option<u64>) -> Option<u8> {
+    if let Some(pct) = context_number(row, &["context_pct", "context_percent", "contextPercent"]) {
+        return Some(pct.min(100) as u8);
     }
+    let used = context_number(
+        row,
+        &["context_tokens", "current_context_tokens", "contextTokens"],
+    )
+    .or_else(|| {
+        let input = context_number(row, &["input_tokens", "inputTokens"])?;
+        let cache = context_number(
+            row,
+            &[
+                "cache_read_tokens",
+                "cached_input_tokens",
+                "cacheReadTokens",
+            ],
+        )
+        .unwrap_or(0);
+        let output = context_number(row, &["output_tokens", "outputTokens"]).unwrap_or(0);
+        Some(input.saturating_add(cache).saturating_add(output))
+    })?;
+    percent(used, window?)
 }
 
 fn is_interruption(status: &str) -> bool {
@@ -427,6 +604,55 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn plan_approval_context_and_background_messages_keep_the_round_active() {
+        let path = Path::new("/test/brain/one/.system_generated/logs/transcript.jsonl");
+        let mut session = Antigravity::default();
+        let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-45";
+        let input = json!({"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Run a task"});
+        session.record(&input, path, 1000);
+        session.record(&json!({"type":"PLANNER_RESPONSE","status":"DONE","model":"Gemini","maxContextTokens":1000,"usage":{"inputTokens":200,"cacheReadTokens":100,"outputTokens":50},"tool_calls":[{"name":"exit_plan_mode"}]}), path, 2000);
+        session.record(
+            &json!({"type":"GENERIC","status":"DONE","content":"Created At: example"}),
+            path,
+            3000,
+        );
+        assert_eq!(session.task_at(4000).unwrap().state, TaskState::Wait);
+        assert_eq!(session.task_at(4000).unwrap().context_pct, Some(35));
+        session.record(
+            &json!({"type":"APPROVAL_RESPONSE","status":"DONE"}),
+            path,
+            5000,
+        );
+        session.record(&json!({"type":"GENERIC","status":"RUNNING","content":format!("Created At: example\nTool is running as a background task with task id: {id}\nTask Description: example")}), path, 6000);
+        let answer = |text| json!({"type":"PLANNER_RESPONSE","status":"DONE","content":text});
+        session.record(&answer("Working in the background"), path, 7000);
+        let notice = |message| json!({"type":"SYSTEM_MESSAGE","content":format!("[Message] timestamp=now sender={id} priority=1 content={message}")});
+        session.record(&notice("Background command is still running"), path, 15_000);
+        assert_eq!(session.task_at(35_000).unwrap().state, TaskState::Work);
+        session.record(
+            &notice("Background command finished with exit code 0"),
+            path,
+            40_000,
+        );
+        session.record(&json!({"type":"PLANNER_RESPONSE","status":"DONE","model":"Gemini","input_tokens":450,"tool_calls":[{"name":"read_file"}]}), path, 41_000);
+        assert_eq!(session.task_at(50_000).unwrap().state, TaskState::Work);
+        assert_eq!(session.task_at(50_000).unwrap().context_pct, Some(45));
+        session.record(&answer("Complete"), path, 51_000);
+        assert_eq!(session.task_at(52_000).unwrap().state, TaskState::Work);
+        assert_eq!(session.task_at(55_000).unwrap().state, TaskState::Grin);
+        session.record(&input, path, 56_000);
+        assert_eq!(session.task().unwrap().context_pct, Some(45));
+        session.record(&json!({"type":"PLANNER_RESPONSE","status":"RUNNING","model":"Other model","input_tokens":500}), path, 57_000);
+        assert_eq!(session.task().unwrap().context_pct, None);
+        session.record(
+            &json!({"type":"PLANNER_RESPONSE","status":"RUNNING","usage":{"contextPercent":23}}),
+            path,
+            58_000,
+        );
+        assert_eq!(session.task().unwrap().context_pct, Some(23));
+    }
+
+    #[test]
     fn delegation_acknowledgement_stays_working_until_the_parent_finishes() {
         let path = Path::new("/test/brain/one/.system_generated/logs/transcript.jsonl");
         let mut session = Antigravity::default();
@@ -462,7 +688,10 @@ mod tests {
         assert_eq!(session.task().unwrap().state, TaskState::Work);
         assert!(!session.awaiting_background_work());
         session.record(&answer("Final answer"), path, 8000);
-        assert_eq!(session.task().unwrap().state, TaskState::Grin);
+        assert_eq!(
+            session.task_at(8000 + FINISH_SETTLE_MS).unwrap().state,
+            TaskState::Grin
+        );
         assert_eq!(session.task().unwrap().started_at, 1000);
 
         session.record(

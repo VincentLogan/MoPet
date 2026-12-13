@@ -309,7 +309,10 @@ fn terminal_class(class: &str) -> bool {
         "code",
         "wezterm-gui",
     ];
-    identity_matches(class, TERMINALS) || (cfg!(windows) && identity_matches(class, WINDOWS))
+    const MACOS: &[&str] = &["iterm", "iterm2", "warp", "hyper", "code", "cursor"];
+    identity_matches(class, TERMINALS)
+        || (cfg!(windows) && identity_matches(class, WINDOWS))
+        || (cfg!(target_os = "macos") && identity_matches(class, MACOS))
 }
 
 pub fn window_id(id: &str) -> Option<u64> {

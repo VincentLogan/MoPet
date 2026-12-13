@@ -34,18 +34,23 @@
     "category": "Utility",
     "licenseFile": "../LICENSE",
     "shortDescription": "AI 编码 Agent 桌面伴侣",
-    "longDescription": "MoPet 是一款支持 Linux X11 与 Windows 10/11 的桌面伴侣，支持 Antigravity、Codex、Claude Code 与 DeepSeek Harness 的只读任务状态感知、窗口聚焦与自定义皮肤。",
+    "longDescription": "MoPet 是一款 AI 编码 Agent 桌面伴侣，为 Linux X11、Windows 10/11 和 macOS 提供本地只读任务状态、窗口聚焦与自定义皮肤。",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.png",
-      "icons/icon.ico"
+      "icons/icon.ico",
+      "icons/icon.icns"
     ],
     "resources": {
       "resources/skins": "skins",
       "../LICENSE": "LICENSE",
       "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "infoPlist": "Info.plist"
     },
     "windows": {
       "nsis": {

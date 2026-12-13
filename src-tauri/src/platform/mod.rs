@@ -1,21 +1,25 @@
 use serde::{Deserialize, Serialize};
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
 mod geometry;
 #[cfg(target_os = "linux")]
 mod linux_autostart;
-#[cfg(target_os = "linux")]
-pub mod linux_instance;
 #[cfg(target_os = "linux")]
 mod linux_launch;
 #[cfg(target_os = "linux")]
 mod linux_x11;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(target_os = "macos")]
+pub mod macos_overlay;
+#[cfg(target_os = "macos")]
+mod macos_windows;
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 mod matching;
 #[cfg(target_os = "linux")]
 pub mod process;
+#[cfg(unix)]
+pub mod unix_instance;
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
@@ -88,13 +92,12 @@ pub fn process_alive(pid: u32) -> bool {
     return process::alive(pid);
     #[cfg(target_os = "windows")]
     return windows::process_alive(pid);
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    {
-        let _ = pid;
-        false
-    }
+    #[cfg(target_os = "macos")]
+    return macos::process_alive(pid);
 }
 
+#[cfg(target_os = "macos")]
+pub use macos::bind_cli;
 #[cfg(target_os = "windows")]
 pub use windows::bind_cli;
 

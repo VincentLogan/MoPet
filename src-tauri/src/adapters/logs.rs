@@ -20,6 +20,9 @@ const MAX_HISTORY_MS: u64 = 24 * 60 * 60 * 1000;
 pub trait LogSession: Default {
     fn record(&mut self, row: &Value, file: &Path, modified: u64);
     fn task(&self) -> Option<Task>;
+    fn task_at(&self, _now: u64) -> Option<Task> {
+        self.task()
+    }
     fn awaiting_background_work(&self) -> bool {
         false
     }
@@ -118,7 +121,7 @@ impl<S: LogSession> LogAdapter<S> {
                 self.status = LogStatus::Unavailable;
                 continue;
             }
-            if let Some(mut task) = entry.session.task() {
+            if let Some(mut task) = entry.session.task_at(now) {
                 if cli {
                     task.source = "cli".into();
                 }
@@ -175,7 +178,7 @@ impl<S: LogSession> LogAdapter<S> {
                 } else {
                     MAX_IDLE_MS
                 };
-            if task.state != TaskState::Grin
+            if task.state == TaskState::Work
                 && now.saturating_sub(modified) >= idle_limit
                 && !pid.is_some_and(crate::platform::process_alive)
             {
@@ -374,7 +377,7 @@ pub fn percent(used: u64, limit: u64) -> Option<u8> {
     (limit > 0).then(|| ((used.min(limit) as u128 * 100) / limit as u128) as u8)
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct RoundClock(u64);
 
 impl RoundClock {
@@ -474,7 +477,7 @@ mod tests {
             json!({"type":"PLANNER_RESPONSE","created_at":t+2000,"status":"DONE","content":"finished"}),
         );
         assert_eq!(
-            only_task(adapter.poll(t + 2000, |_| {})).state,
+            only_task(adapter.poll(t + 5200, |_| {})).state,
             TaskState::Grin
         );
     }
@@ -1011,7 +1014,7 @@ mod tests {
             ("compile example", "MoPet", TaskState::Work)
         );
 
-        let wait = json!({"type":"PLANNER_RESPONSE","status":"DONE","created_at":t+1200,"model":"Gemini","input_tokens":100000,"cache_read_tokens":5000,"tool_calls":[{"name":"ask_question","args":{}}]}).to_string();
+        let wait = json!({"type":"PLANNER_RESPONSE","status":"DONE","created_at":t+1200,"model":"Gemini","max_context_tokens":1050000,"input_tokens":100000,"cache_read_tokens":5000,"tool_calls":[{"name":"ask_question","args":{}}]}).to_string();
         write!(&mut file, "{}", &wait[..48]).unwrap();
         assert!(adapter.poll(t + 1200, |_| {}).is_empty());
         writeln!(&mut file, "{}", &wait[48..]).unwrap();
@@ -1024,7 +1027,9 @@ mod tests {
             &mut file,
             json!({"type":"PLANNER_RESPONSE","status":"DONE","created_at":t+8000,"content":"done"}),
         );
-        let completed = only_task(adapter.poll(t + 8000, |_| {}));
+        let resumed = only_task(adapter.poll(t + 8000, |_| {}));
+        assert_eq!(resumed.state, TaskState::Work);
+        let completed = only_task(adapter.poll(t + 11200, |_| {}));
         assert_eq!(
             (completed.state, completed.duration_sec),
             (TaskState::Grin, 1)
@@ -1035,13 +1040,13 @@ mod tests {
         let skins = SkinLibrary::default();
         manager.apply(completed.clone(), &config, &skins);
         assert!(manager.dismiss("ag:live"));
-        assert!(adapter.poll(t + 8001, |_| {}).is_empty());
+        assert!(adapter.poll(t + 11201, |_| {}).is_empty());
         assert!(!manager.apply(completed, &config, &skins));
         line(
             &mut file,
-            json!({"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":t+10_000,"content":"another round"}),
+            json!({"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":t+12_000,"content":"another round"}),
         );
-        assert!(manager.apply(only_task(adapter.poll(t + 10_000, |_| {})), &config, &skins));
+        assert!(manager.apply(only_task(adapter.poll(t + 12_000, |_| {})), &config, &skins));
     }
 
     #[test]
