@@ -18,24 +18,24 @@ MoPet 是一款显示 AI 编程助手状态的桌宠。它把思考、待确认�
 
 Linux 安装包适用于 **Ubuntu 24.04 的 64 位 Intel / AMD 机器**，桌宠停靠和窗口跳转在 **X11** 会话下验证。用 `echo "$XDG_SESSION_TYPE"` 确认当前会话类型。Ubuntu 登录界面可从齿轮菜单选择「Ubuntu on Xorg」。
 
-1. 下载 [MoPet v0.5.0 Linux 安装包](https://github.com/VincentLogan/MoPet/releases/download/v0.5.0/MoPet_0.5.0_amd64.deb)。
+1. 下载 [MoPet v0.5.1 Linux 安装包](https://github.com/VincentLogan/MoPet/releases/download/v0.5.1/MoPet_0.5.1_amd64.deb)。
 2. 在下载目录打开终端，运行以下命令。
 
    ```bash
-   sudo apt install ./MoPet_0.5.0_amd64.deb
+   sudo apt install ./MoPet_0.5.1_amd64.deb
    ```
 
 3. 从系统应用菜单打开 **MoPet**，也可以在终端运行 `mopet`。
 
-升级前请先从托盘菜单退出 MoPet。覆盖同版本可运行 `sudo apt install --reinstall ./MoPet_0.5.0_amd64.deb`。卸载可运行 `sudo apt remove mo-pet`。设置和自行导入的皮肤默认存放于 `~/.config/mopet/`。
+升级前请先从托盘菜单退出 MoPet。覆盖同版本可运行 `sudo apt install --reinstall ./MoPet_0.5.1_amd64.deb`。卸载可运行 `sudo apt remove mo-pet`。设置和自行导入的皮肤默认存放于 `~/.config/mopet/`。
 
 ### Windows
 
-下载并双击 [MoPet v0.5.0 Windows x64 安装器](https://github.com/VincentLogan/MoPet/releases/download/v0.5.0/MoPet_0.5.0_x64-setup.exe)，安装完成后从开始菜单运行 MoPet。安装器为 Windows 10/11 未签名测试版，按当前用户安装。设置和导入的皮肤默认存放于 `%APPDATA%\mopet\`。
+下载并双击 [MoPet v0.5.1 Windows x64 安装器](https://github.com/VincentLogan/MoPet/releases/download/v0.5.1/MoPet_0.5.1_x64-setup.exe)，安装完成后从开始菜单运行 MoPet。安装器为 Windows 10/11 未签名测试版，按当前用户安装。设置和导入的皮肤默认存放于 `%APPDATA%\mopet\`。
 
 ### macOS
 
-下载 [MoPet v0.5.0 macOS Universal 安装包](https://github.com/VincentLogan/MoPet/releases/download/v0.5.0/MoPet_0.5.0_universal.dmg)，适用于 macOS 12 及以上的 Apple Silicon 和 Intel 设备。打开 DMG，将 `MoPet.app` 拖入「应用程序」。启动后从菜单栏图标打开总控制台。设置和导入的皮肤位于 `~/Library/Application Support/mopet/`。
+下载 [MoPet v0.5.1 macOS Universal 安装包](https://github.com/VincentLogan/MoPet/releases/download/v0.5.1/MoPet_0.5.1_universal.dmg)，适用于 macOS 12 及以上的 Apple Silicon 和 Intel 设备。打开 DMG，将 `MoPet.app` 拖入「应用程序」。启动后从菜单栏图标打开总控制台。设置和导入的皮肤位于 `~/Library/Application Support/mopet/`。
 
 macOS 版由 GitHub Actions 构建，属于未签名、未经公证的测试版，桌面交互仍待实机验收。DMG 使用内置颜文字，未附带立绘。可从总控制台为每个角色导入自己的皮肤。
 
@@ -53,12 +53,7 @@ Codex 桌面会话会优先使用其官方链接打开具体对话。其他桌�
 
 在「交互与台词 → 用量与额度展示」可选择额度窗口，并设置刷新频率。默认每 2 分钟刷新，关闭开关会停止额度查询。Antigravity 通过官方 `agy` 查询，Codex 从本机的会话日志读取额度。信息卡显示客户端实际提供的窗口。
 
-Linux 和 Windows 发布包内置四套默认立绘。
-
-- **Antigravity**：星曜猫娘。
-- **Codex**：紫晶小龙。
-- **Claude Code**：暖陶太阳花。
-- **DeepSeek Harness**：深海鲸鱼。
+Linux 和 Windows 发布包为四家 Agent 各内置一套皮肤，显示名均为「默认」。
 
 要换成自己的立绘，在对应角色下点「导入皮肤」，选择一个含 `idle.webp` 的目录。可再放入 `work.webp`（或 `eat.webp`）、`wait.webp`、`xd.webp` 和 `grin.webp`。缺少的状态帧会使用待机图。请使用你有权使用的素材。
 

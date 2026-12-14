@@ -148,15 +148,12 @@ fn read_name(dir: &Path) -> Option<String> {
 
 fn default_label<'a>(agent_id: &str, id: &'a str) -> &'a str {
     match (agent_id, id) {
-        ("antigravity", "default") => "星曜猫娘",
+        (_, "default") => "默认",
         ("antigravity", "heterochromia") => "异瞳星语",
         ("antigravity", "maid") => "星语女仆",
         ("antigravity", "sleepwear") => "星夜睡衣",
         ("antigravity", "swimsuit") => "星海泳装",
         ("antigravity", "winter") => "冬日星语",
-        ("codex", "default") => "紫晶小龙",
-        ("claude", "default") => "暖陶太阳花",
-        ("deepseek", "default") => "深海鲸鱼",
         _ => id,
     }
 }
@@ -201,6 +198,29 @@ pub fn import_skin(root: &Path, agent_id: &str, selected: &Path) -> io::Result<S
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn default_skins_share_a_label_unless_named_by_metadata() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("mopet-defaults-{stamp}"));
+        let agents = ["antigravity", "codex", "claude", "deepseek"];
+        for agent in agents {
+            let dir = root.join(agent).join("default");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("idle.webp"), []).unwrap();
+        }
+        let library = SkinLibrary::scan(&root, None, None);
+        for agent in agents {
+            assert_eq!(library.primary(agent, "default").unwrap().name, "默认");
+        }
+        fs::write(root.join("codex/default/skin.json"), r#"{"name":"自定义"}"#).unwrap();
+        let custom = SkinLibrary::scan(&root, None, None);
+        assert_eq!(custom.primary("codex", "default").unwrap().name, "自定义");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn loads_partial_and_legacy_skin_sets_and_ignores_test_dirs() {
