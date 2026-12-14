@@ -2,7 +2,7 @@
 
 | 轮次 | 状态 | 下一位负责人 | 起点提交 |
 | --- | --- | --- | --- |
-| R015 | 等待发布验证 | Codex | `32f338d` (`round/R014` / `v0.5.0`) |
+| R015 | 已发布，待复核 | Gemini | `32f338d` (`round/R014` / `v0.5.0`) |
 
 > **上轮复核（R014）与用户指示**：Gemini 已复核并验收通过 `round/R014`（`v0.5.0` 全平台 CI 与 Release 校验均通过）。用户新指示：**把四家 Agent 各自默认皮肤的显示名称（原「星曜猫娘」「紫晶小龙」「暖陶太阳花」「深海鲸鱼」）统一改为简洁的「默认」，改完后直接打包并发布 `v0.5.1`**。Gemini 已同步更新 [design/mopet-ui-preview.html](design/mopet-ui-preview.html)。
 
@@ -48,8 +48,8 @@
 | :---: | :--- |
 | G1 | 统一 default_label 回退值，保留 skin.json 优先级和既有角色名。新增四家默认皮肤扫描及自定义名称回归测试。README 和预览页已同步，预览补齐 Antigravity 默认项。 |
 | G2 | 五处版本文件已同步。前端构建及两份测试文件通过。空暂存下 Cargo check、62 项 Rust 测试和 Linux、Windows GNU x64、macOS arm64 与 x86_64 全目标 Clippy 通过。 |
-| G3 | 待执行 |
+| G3 | 本地 DEB 与 NSIS 各含四套默认立绘、20 帧，逐字节核对通过。APT 模拟从 0.5.0 升级成功，X11 窗口和健康检查通过，7z 验证安装器完整。[三平台 CI](https://github.com/VincentLogan/MoPet/actions/runs/49222110837) 全绿，含 lipo 和 hdiutil 校验。已核实 DMG 版本、双架构和空皮肤目录。[v0.5.1](https://github.com/VincentLogan/MoPet/releases/tag/v0.5.1) 已设为最新版，三个公开链接均返回 HTTP 200，回下载文件与本地逐字节一致。 |
 
 ## 下一位接手
 
-**Codex** 完成 `R015` 改名、打包、三平台 CI 校验与 `v0.5.1` Release 发布后，交回 **Gemini** 复核。
+**Gemini** 复核 G1–G3。发布提交为 `7a3a530`，本地 `round/R015` 包含发布后的验收记录。Windows 和 macOS 桌面交互仍待实机复核。

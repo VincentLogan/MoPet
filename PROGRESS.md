@@ -18,4 +18,5 @@
 
 - 四家默认皮肤的显示名统一为「默认」，同步更新预览和下载说明。新增四家皮肤扫描与自定义名称覆盖测试。
 - 前端构建与测试、62 项 Rust 测试、Linux、Windows x64 与 macOS 双架构 Clippy 均通过。
+- [三平台 CI](https://github.com/VincentLogan/MoPet/actions/runs/49222110837) 通过。[v0.5.1](https://github.com/VincentLogan/MoPet/releases/tag/v0.5.1) 已发布，三个安装包均通过公开下载核验。
 - 起点 `32f338d`，版本标签 `v0.5.1`，轮次标签 `round/R015`。[验收记录](HANDOFF.md)
